@@ -18,4 +18,5 @@ export const state = {
   pendingAttachments: [], // {file, url} pending upload before sending
   replyQuote: null, // {author, id, text} quoted message for the next send
   ownUUID: "",
+  notificationsEnabled: false,
 };

@@ -38,6 +38,9 @@ export async function loadConversations() {
   let convs = [];
   try { convs = await (await api("/api/conversations")).json(); } catch (e) { return; }
   state.conversations = convs;
+  // Unread total in the page title (roadmap 4.12).
+  const total = convs.reduce((sum, c) => sum + (c.unread || 0), 0);
+  document.title = total > 0 ? total + " unread — Signal" : "Signal — Local Web";
   for (const c of convs) if (c.type === "self") state.ownUUID = c.chat_id;
   renderConversations();
 }

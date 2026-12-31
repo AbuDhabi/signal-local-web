@@ -28,6 +28,40 @@ export async function selectChat(chatID) {
   await markReadIfFocused();
 }
 
+function notifyNewMessage(chatID) {
+  if (!state.notificationsEnabled || !document.hidden || !("Notification" in window)) return;
+  const conv = state.conversations.find((c) => c.chat_id === chatID);
+  if (conv && conv.muted) return;
+  if (Notification.permission !== "granted") return;
+  const n = new Notification(conv ? (conv.name || chatID) : chatID, { body: "New message" });
+  n.onclick = () => { selectChat(chatID); };
+}
+
+async function bindNotifications() {
+  const btn = el("notifications-btn");
+  if (!btn) return;
+  try { state.notificationsEnabled = localStorage.getItem("notifications") === "1"; } catch (e) { /* no storage */ }
+  btn.textContent = state.notificationsEnabled ? "Notifications on" : "Enable notifications";
+  btn.setAttribute("aria-pressed", String(state.notificationsEnabled));
+  btn.addEventListener("click", async () => {
+    if (state.notificationsEnabled) {
+      state.notificationsEnabled = false;
+      try { localStorage.setItem("notifications", "0"); } catch (e) { /* no storage */ }
+    } else {
+      if ("Notification" in window && Notification.permission === "granted") {
+        state.notificationsEnabled = true;
+      } else if ("Notification" in window) {
+        try { state.notificationsEnabled = (await Notification.requestPermission()) === "granted"; } catch (e) { state.notificationsEnabled = false; }
+      }
+      if (state.notificationsEnabled) {
+        try { localStorage.setItem("notifications", "1"); } catch (e) { /* no storage */ }
+      }
+    }
+    btn.textContent = state.notificationsEnabled ? "Notifications on" : "Enable notifications";
+    btn.setAttribute("aria-pressed", String(state.notificationsEnabled));
+  });
+}
+
 async function refreshAll() {
   await loadStatus();
   await loadConversations();
@@ -48,6 +82,7 @@ try {
       else if (ev.typing_action === "STOPPED") hideTyping();
       if (ev.typing_action) return; // typing only updates the indicator
     } catch (err) { /* legacy ping */ }
+    if (chatID) notifyNewMessage(chatID);
     if (chatID && chatID !== state.selectedChat) {
       await loadConversations();
       return;
@@ -65,6 +100,7 @@ el("back-btn").addEventListener("click", () => {
   document.body.classList.remove("chat-open");
 });
 
+bindNotifications();
 bindChatList(selectChat);
 bindFilter(el("chat-filter"));
 bindMessagesScroll();
