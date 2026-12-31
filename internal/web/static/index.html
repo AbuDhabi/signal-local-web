@@ -30,9 +30,13 @@
   <section id="chat-view" aria-label="Messages">
     <header class="pane-header chat-header">
       <button id="back-btn" type="button" aria-label="Back to chat list">←</button>
-      <h2 id="peer-heading">Select a conversation</h2>
+      <h2 id="peer-heading" role="button" tabindex="0" aria-label="Chat details">Select a conversation</h2>
       <span id="chat-type"></span>
     </header>
+    <div id="details-panel" class="hidden" aria-label="Chat details">
+      <button id="details-close" type="button" aria-label="Close details">×</button>
+      <div id="details-body"></div>
+    </div>
     <div id="messages-scroll">
       <div id="messages-list"></div>
     </div>

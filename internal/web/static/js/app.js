@@ -14,6 +14,7 @@ import { bindMessagesScroll, loadMessages, showTyping, hideTyping } from "./mess
 import { bindComposer, loadDraft } from "./composer.js";
 import { bindSetup, loadStatus } from "./setup.js";
 import { bindNewChat } from "./newchat.js";
+import { bindDetails, closeDetails } from "./details.js";
 
 export async function selectChat(chatID) {
   state.selectedChat = chatID;
@@ -101,6 +102,7 @@ el("back-btn").addEventListener("click", () => {
 });
 
 bindNotifications();
+bindDetails();
 bindChatList(selectChat);
 bindFilter(el("chat-filter"));
 bindMessagesScroll();

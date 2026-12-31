@@ -91,6 +91,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/edit", s.handleEdit)
 	mux.HandleFunc("/api/delete", s.handleDelete)
 	mux.HandleFunc("/api/avatar", s.handleAvatar)
+	mux.HandleFunc("/api/chat-details", s.handleChatDetails)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -1049,6 +1050,50 @@ func sniffImageType(data []byte) string {
 		return "image/gif"
 	}
 	return "application/octet-stream"
+}
+
+// handleChatDetails returns contact/group details for one chat
+// (roadmap 5.2) from the contacts/groups cache.
+func (s *Server) handleChatDetails(w http.ResponseWriter, r *http.Request) {
+	s.contactsMu.Lock()
+	empty := len(s.contacts) == 0 && len(s.groups) == 0
+	s.contactsMu.Unlock()
+	if empty && s.client.Available() {
+		s.loadContactsGroups(r.Context())
+	}
+	chatID := r.URL.Query().Get("chat_id")
+	if chatID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id query parameter required"})
+		return
+	}
+	ownUUID, _ := s.client.OwnUUID(r.Context())
+	out := map[string]any{"chat_id": chatID}
+	switch {
+	case signal.IsGroupChat(chatID):
+		out["type"] = "group"
+		if g, ok := s.lookupGroup(strings.TrimPrefix(chatID, "group:")); ok {
+			out["name"] = g.Name
+			out["description"] = g.Description
+			out["is_blocked"] = g.IsBlocked
+			out["members"] = g.Members
+		}
+	case ownUUID != "" && chatID == ownUUID:
+		out["type"] = "self"
+		out["name"] = "Note to Self"
+		out["number"] = s.cfg.Account
+	default:
+		out["type"] = "direct"
+		if c, ok := s.lookupContact(chatID); ok {
+			out["name"] = signal.DisplayName(c)
+			out["number"] = c.Number
+			if c.Profile != nil {
+				out["about"] = c.Profile.About
+			}
+			out["is_blocked"] = c.IsBlocked
+			out["is_archived"] = c.IsArchived
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func parseInt(raw string) (int64, error) {

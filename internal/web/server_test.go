@@ -508,6 +508,30 @@ func TestAvatarCached(t *testing.T) {
 	}
 }
 
+func TestChatDetails(t *testing.T) {
+	h := setup(t)
+	get := func(id string) map[string]any {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/chat-details?chat_id=" + id, nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Host = "127.0.0.1:8080"
+		h.ServeHTTP(rec, req)
+		var out map[string]any
+		if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+			t.Fatalf("details decode: %v", err)
+		}
+		return out
+	}
+	d := get("22222222-2222-2222-2222-222222222222")
+	if d["name"] != "Alice" || d["number"] != "+12025550102" || d["type"] != "direct" {
+		t.Fatalf("direct details: %+v", d)
+	}
+	d = get("group:g1")
+	if d["name"] != "Fake Group" || d["type"] != "group" {
+		t.Fatalf("group details: %+v", d)
+	}
+}
+
 func TestLinkEndpoints(t *testing.T) {
 	h := setup(t)
 	rec := httptest.NewRecorder()

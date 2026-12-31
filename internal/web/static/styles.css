@@ -123,6 +123,10 @@ body {
 .edit-btn { right: 8rem; }
 .delete-btn { right: 11.5rem; }
 .bubble-edited { font-size: 0.75em; opacity: 0.8; margin-left: 0.5rem; }
+#peer-heading { cursor: pointer; }
+#details-panel { position: relative; padding: 1rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+#details-panel.hidden { display: none; }
+#details-close { position: absolute; top: 0.5rem; right: 0.5rem; }
 .bubble-timer { font-size: 0.75em; margin-left: 0.5rem; }
 .mention { font-weight: bold; }
 .spoiler { background: currentColor; color: transparent; border-radius: 0.25rem; }
