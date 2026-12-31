@@ -15,22 +15,30 @@
 1. **Daemon:** `main` starts `signal-cli -a <account> daemon --http
    127.0.0.1:7584 --no-receive-stdout` and waits for `/api/v1/check`.
    The daemon receives messages on start by default.
-2. **Send:** UI `POST /api/send` → JSON-RPC `send`
-   (`POST /api/v1/rpc`, `params:{recipient, message}`).
-   On success the message is also recorded locally so the UI updates
-   immediately.
+2. **Send:** UI `POST /api/send` `{chat_id, text}` → the server
+   chooses a timestamp (now − 5 ms, never reused), stores the
+   message as `sending`, then calls JSON-RPC `send` addressed by
+   chat id (`recipient`, `groupId`, or `noteToSelf`), and marks it
+   `sent` or `failed` (kept either way).
 3. **Receive:** a consumer goroutine reads `GET /api/v1/events` (SSE),
-   decodes `envelope.dataMessage.message` events, stores them, and
-   broadcasts a refresh hint to UI SSE subscribers. Reconnects use
-   `Last-Event-ID` so the daemon replays missed events. No polling.
+   decodes typed envelopes, and passes each through the single
+   `Store.ApplyEnvelope` function (direct/group/sync-sent messages,
+   edits, reactions, deletes, receipts, sync reads). It broadcasts
+   a refresh hint to UI SSE subscribers. Reconnects use
+   `Last-Event-ID` so the daemon replays missed events; replays
+   are harmless. Chats are UUIDs or `group:<base64 id>` (own UUID =
+   Note to Self); messages are `author:timestamp`.
 4. **Link / register / verify:** CLI subprocesses only
    (`link` — no `-a`; `-a <number> register`, `-a <account> verify
    <code>`), because single-account daemons do not offer these via
    JSON-RPC. `link` is for existing accounts (scan the printed
    `sgnl://linkdevice` URI with the phone); register/verify are for
    new numbers only.
-5. **Read:** `GET /api/conversations` and `GET /api/messages?recipient=…`
-   are served purely from the local store.
+5. **Read:** `GET /api/conversations` (enriched with contact/group
+   names and chat type) and `GET /api/messages?chat_id=…` are
+   served from the local store. Contacts and groups are loaded
+   from `listContacts`/`listGroups` when the daemon comes up and
+   reloaded on sync events.
 
 ## Design decisions
 

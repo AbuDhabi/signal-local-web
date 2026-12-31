@@ -100,9 +100,9 @@ missing from an existing file fall back to the defaults. See
 | `/api/register` | POST | `{number}` — register a new number with signal-cli. |
 | `/api/verify` | POST | `{pin}` — verify the configured account. |
 | `/api/devices` | GET | `signal-cli list-devices`. |
-| `/api/conversations` | GET | Derived conversation list. |
-| `/api/messages?recipient=<E.164>` | GET | Thread for one peer. |
-| `/api/send` | POST | `{recipient, text}` — send via signal-cli. |
+| `/api/conversations` | GET | Chat list with display names, chat type and last message. |
+| `/api/messages?chat_id=<chat id>` | GET | Thread for one chat (UUID, `group:<base64 id>`, or own UUID for Note to Self). |
+| `/api/send` | POST | `{chat_id, text}` (≤ 64 KB) — send via signal-cli with a chosen timestamp; stored as `sending`, then `sent` or `failed`. |
 | `/api/events` | GET | SSE "refresh" hint when new messages arrive. |
 
 ## Development
@@ -144,7 +144,7 @@ Then inject a message (a bare envelope is wrapped with the fake account):
 
 ```sh
 curl -X POST http://127.0.0.1:7590/inject -H 'Content-Type: application/json' \
-  -d '{"sourceNumber":"+12025550102","timestamp":1700000000000,"dataMessage":{"timestamp":1700000000000,"message":"hello from fake"}}'
+  -d '{"sourceNumber":"+12025550102","sourceUuid":"22222222-2222-2222-2222-222222222222","timestamp":1700000000000,"dataMessage":{"timestamp":1700000000000,"message":"hello from fake"}}'
 ```
 
 It should appear in the browser with no real account involved. Sending
@@ -163,8 +163,9 @@ docs/                   architecture, signal-cli setup, security
 
 ## Limitations (v0.1)
 
-- Text messages only: no media, reactions, typing indicators, or group
-  chats yet.
+- Text messages only so far: media, reactions, typing indicators and
+  richer UI are next (see ROADMAP.md). Group chats and messages sent
+  from the phone are already stored in the right chat.
 - Incoming messages arrive via the daemon's SSE feed, so a running
   daemon is required (`"start_daemon": true` starts one).
 - No multi-user / remote access by design. See [docs/security.md](docs/security.md).

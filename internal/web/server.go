@@ -33,6 +33,10 @@ type Server struct {
 	groups      map[string]signal.Group   // by group id (no "group:" prefix)
 	syncRequested bool // sendSyncRequest sent once when contacts came back empty
 
+	sendMu              sync.Mutex
+	lastSendTimestamp    int64 // highest send timestamp ever returned
+	lastReturnedTimestamp int64 // last send timestamp returned
+
 	runCtx     context.Context // set by Run; used to start daemon/events after setup
 	eventsOnce sync.Once
 }
@@ -221,7 +225,9 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Content-Type must be application/json"})
 					return
 				}
-				r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+				// 128 KB bounds the body while allowing a 64 KB
+				// message plus JSON overhead (roadmap 2.6).
+				r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 			}
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" && s.cfg.Token != "" {
@@ -467,6 +473,26 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.store.MessagesFor(chatID))
 }
 
+// nextSendTimestamp picks a send timestamp strictly in the past
+// (now minus a few milliseconds) that is never reused, so the
+// message id is known before sending. Rapid sends (same clock
+// millisecond) step backwards from the last returned value, so
+// a decremented value is never handed out again even though the
+// clock has not advanced.
+func (s *Server) nextSendTimestamp() int64 {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	ts := time.Now().UnixMilli() - 5
+	if ts <= s.lastSendTimestamp {
+		ts = s.lastReturnedTimestamp - 1
+	}
+	if ts > s.lastSendTimestamp {
+		s.lastSendTimestamp = ts
+	}
+	s.lastReturnedTimestamp = ts
+	return ts
+}
+
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		methodNotAllowed(w)
@@ -484,27 +510,39 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id is required"})
 		return
 	}
-	if req.Text == "" || len(req.Text) > 4096 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "text must be 1-4096 characters"})
+	if req.Text == "" || len(req.Text) > 64<<10 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "text must be 1-65536 bytes"})
 		return
 	}
-	if err := s.client.SendChat(r.Context(), req.ChatID, req.Text, 0); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	// Record locally so the UI shows the outgoing message immediately,
-	// without waiting for an incoming event.
 	author, _ := s.client.OwnUUID(r.Context())
 	if author == "" {
 		author = s.cfg.Account
 	}
-	if _, err := s.store.Add([]signal.Message{{
+	ts := s.nextSendTimestamp()
+	msg := signal.Message{
+		ID:        signal.MessageID(author, ts),
 		ChatID:    req.ChatID,
 		Author:    author,
 		Text:      req.Text,
-		Timestamp: time.Now().UnixMilli(),
-		Direction: "outgoing", Status: "sent",
-	}}); err != nil {
+		Timestamp: ts,
+		Direction: "outgoing",
+		Status:    "sending",
+	}
+	if _, err := s.store.Add([]signal.Message{msg}); err != nil {
+		log.Printf("store persist error: %v", err)
+	}
+	if err := s.client.SendChat(r.Context(), req.ChatID, req.Text, msg.Timestamp); err != nil {
+		// Keep the failed message (and show it) rather than losing it.
+		msg.Status = "failed"
+		if err := s.store.Update(msg); err != nil {
+			log.Printf("store persist error: %v", err)
+		}
+		s.broadcast("message")
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	msg.Status = "sent"
+	if err := s.store.Update(msg); err != nil {
 		log.Printf("store persist error: %v", err)
 	}
 	s.broadcast("message")

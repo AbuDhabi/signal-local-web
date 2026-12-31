@@ -3,6 +3,8 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"time"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,10 +20,14 @@ import (
 type fakeClient struct {
 	sent       []signal.Message
 	registered string
+	failSend   bool
 }
 
 func (f *fakeClient) Available() bool { return true }
 func (f *fakeClient) SendChat(_ context.Context, chatID, text string, _ int64) error {
+	if f.failSend {
+		return fmt.Errorf("daemon unreachable")
+	}
 	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: text})
 	return nil
 }
@@ -140,6 +146,48 @@ func TestConversationsEnriched(t *testing.T) {
 	}
 }
 
+func TestSendFailureKeepsFailedMessage(t *testing.T) {
+	cfg := &config.Config{Addr: "127.0.0.1:8080", CLICommand: []string{"flatpak", "run", "org.asamk.SignalCli"}, Account: "+12025550101", RPCAddr: "127.0.0.1:7584"}
+	st, err := store.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(cfg, &fakeClient{failSend: true}, st).Handler()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(`{"chat_id":"22222222-2222-2222-2222-222222222222","text":"hi"}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502, got %d", rec.Code)
+	}
+	msgs := st.MessagesFor("22222222-2222-2222-2222-222222222222")
+	if len(msgs) != 1 || msgs[0].Status != "failed" {
+		t.Fatalf("failed send must be kept: %+v", msgs)
+	}
+}
+
+func TestNextSendTimestampUniqueAndPast(t *testing.T) {
+	cfg := &config.Config{Addr: "127.0.0.1:8080", Account: "+12025550101"}
+	st, err := store.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(cfg, &fakeClient{}, st)
+	seen := map[int64]bool{}
+	for i := 0; i < 10; i++ {
+		ts := s.nextSendTimestamp()
+		if seen[ts] {
+			t.Fatalf("timestamp %d reused", ts)
+		}
+		seen[ts] = true
+		if ts >= time.Now().UnixMilli() {
+			t.Fatalf("timestamp %d must be strictly in the past", ts)
+		}
+	}
+}
+
 func TestLinkEndpoints(t *testing.T) {
 	h := setup(t)
 	rec := httptest.NewRecorder()
@@ -221,7 +269,7 @@ func TestRejectsCrossSiteAPI(t *testing.T) {
 	if code := post(map[string]string{}, `{"chat_id":"22222222-2222-2222-2222-222222222222","text":"hi"}`); code != http.StatusBadRequest {
 		t.Fatalf("missing Content-Type: expected 400, got %d", code)
 	}
-	if code := post(valid, strings.Repeat("x", 70<<10)); code != http.StatusBadRequest {
+	if code := post(valid, strings.Repeat("x", 130<<10)); code != http.StatusBadRequest {
 		t.Fatalf("oversized body: expected 400, got %d", code)
 	}
 }

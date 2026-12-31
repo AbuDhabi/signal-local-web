@@ -51,8 +51,11 @@ This server therefore:
    lists devices via `listDevices`.
 3. Receives via the daemon's `/api/v1/events` SSE feed — no polling,
    no `receive` subprocesses. Event data is
-   `{"account":…, "envelope":{sourceNumber, timestamp,
-   dataMessage:{message,…}}}`; only data messages with a body are stored.
+   `{"account":…, "envelope":{sourceNumber, sourceUuid, timestamp,
+   dataMessage:{message,…}}}`. `syncMessage.sentMessage` unwraps the
+   data-message fields inline (no nested `dataMessage` object); an
+   edit arrives as a nested `editMessage`. All envelope kinds are
+   decoded into typed structs and applied by one function.
 4. Links / registers / verifies via the CLI subprocess only
    (single-account daemons do not offer these via JSON-RPC):
    `signal-cli link [-n <name>]` (no `-a`), `signal-cli -a <number> register`
