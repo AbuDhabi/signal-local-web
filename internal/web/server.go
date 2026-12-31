@@ -94,6 +94,19 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			http.Error(w, "Forbidden: loopback only", http.StatusForbidden)
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if isCrossSiteAPIRequest(r) {
+				http.Error(w, "Forbidden: cross-site API request", http.StatusForbidden)
+				return
+			}
+			if r.Method == http.MethodPost {
+				if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Content-Type must be application/json"})
+					return
+				}
+				r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+			}
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" && s.cfg.Token != "" {
 			if !hasToken(r, s.cfg.Token) {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
@@ -127,6 +140,22 @@ func isLoopbackRequest(r *http.Request) bool {
 	}
 	parsed := net.ParseIP(ip)
 	return parsed != nil && parsed.IsLoopback()
+}
+
+// isCrossSiteAPIRequest reports whether an /api/ request looks like
+// it came from another website: a foreign Origin, or a
+// Sec-Fetch-Site that is neither same-origin nor none (e.g. a
+// cross-site POST from a page the user merely visited).
+func isCrossSiteAPIRequest(r *http.Request) bool {
+	if origin := r.Header.Get("Origin"); origin != "" &&
+		origin != "http://"+r.Host && origin != "https://"+r.Host {
+		return true
+	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" &&
+		site != "same-origin" && site != "none" {
+		return true
+	}
+	return false
 }
 
 func hasToken(r *http.Request, token string) bool {

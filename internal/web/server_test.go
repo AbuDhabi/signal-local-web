@@ -64,6 +64,7 @@ func TestHealthAndSend(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(`{"recipient":"+12025550102","text":"hi"}`))
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", "application/json")
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("send: %d %s", rec.Code, rec.Body.String())
@@ -89,6 +90,7 @@ func TestLinkEndpoints(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/link", strings.NewReader(`{"name":"web"}`))
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", "application/json")
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "sgnl://linkdevice") {
 		t.Fatalf("link: %d %s", rec.Code, rec.Body.String())
@@ -105,6 +107,44 @@ func TestLinkEndpoints(t *testing.T) {
 	}
 	if err := json.NewDecoder(rec.Body).Decode(&st); err != nil || st.State != "linked" || st.Account != "+12025550101" {
 		t.Fatalf("link status: %d %v", rec.Code, st)
+	}
+}
+
+func TestRejectsCrossSiteAPI(t *testing.T) {
+	h := setup(t)
+	post := func(headers map[string]string, body string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Host = "127.0.0.1:8080"
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	valid := map[string]string{"Content-Type": "application/json"}
+	// Foreign Origin must be rejected.
+	foreign := map[string]string{"Content-Type": "application/json", "Origin": "https://evil.example"}
+	if code := post(foreign, `{"recipient":"+12025550102","text":"hi"}`); code != http.StatusForbidden {
+		t.Fatalf("foreign Origin: expected 403, got %d", code)
+	}
+	// Cross-site fetch must be rejected.
+	cross := map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}
+	if code := post(cross, `{"recipient":"+12025550102","text":"hi"}`); code != http.StatusForbidden {
+		t.Fatalf("cross-site Sec-Fetch-Site: expected 403, got %d", code)
+	}
+	// Same-origin / none fetches still work.
+	same := map[string]string{"Content-Type": "application/json", "Origin": "http://127.0.0.1:8080", "Sec-Fetch-Site": "same-origin"}
+	if code := post(same, `{"recipient":"+12025550102","text":"hi"}`); code != http.StatusOK {
+		t.Fatalf("same-origin: expected 200, got %d", code)
+	}
+	// JSON POSTs require application/json and a bounded body.
+	if code := post(map[string]string{}, `{"recipient":"+12025550102","text":"hi"}`); code != http.StatusBadRequest {
+		t.Fatalf("missing Content-Type: expected 400, got %d", code)
+	}
+	if code := post(valid, strings.Repeat("x", 70<<10)); code != http.StatusBadRequest {
+		t.Fatalf("oversized body: expected 400, got %d", code)
 	}
 }
 
