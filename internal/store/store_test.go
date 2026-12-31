@@ -1,10 +1,15 @@
 package store
 
 import (
+	"os"
 	"testing"
 
 	"github.com/AbuDhabi/signal-local-web/internal/signal"
 )
+
+func writeOldStore(path string) error {
+	return os.WriteFile(path, []byte(`[{"id":"x:1","sender":"+12025550101","text":"old"}]`), 0o600)
+}
 
 func TestAddDedupAndConversations(t *testing.T) {
 	s, err := New("")
@@ -16,8 +21,8 @@ func TestAddDedupAndConversations(t *testing.T) {
 		{ID: "22222222-2222-2222-2222-222222222222:1", ChatID: "22222222-2222-2222-2222-222222222222", Author: "22222222-2222-2222-2222-222222222222", Text: "hi", Timestamp: 1, Direction: "incoming", Status: "received"},
 		{ChatID: "22222222-2222-2222-2222-222222222222", Author: "11111111-1111-1111-1111-111111111111", Text: "yo", Timestamp: 2, Direction: "outgoing", Status: "sent"},
 	}
-	if n := s.Add(msgs); n != 2 {
-		t.Fatalf("expected 2 added, got %d", n)
+	if n, err := s.Add(msgs); err != nil || n != 2 {
+		t.Fatalf("expected 2 added, got %d (%v)", n, err)
 	}
 	chat := "22222222-2222-2222-2222-222222222222"
 	got := s.MessagesFor(chat)
@@ -31,6 +36,94 @@ func TestAddDedupAndConversations(t *testing.T) {
 	convs := s.Conversations()
 	if len(convs) != 1 || convs[0].ChatID != chat || convs[0].Count != 2 {
 		t.Fatalf("expected 1 conversation for %s with count 2, got %+v", chat, convs)
+	}
+}
+
+func TestUpdateAndLookup(t *testing.T) {
+	s, err := New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := "22222222-2222-2222-2222-222222222222"
+	author := "22222222-2222-2222-2222-222222222222"
+	if _, err := s.Add([]signal.Message{{ChatID: chat, Author: author, Text: "hi", Timestamp: 1, Direction: "incoming", Status: "received"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Update: edit text and record the edit timestamp.
+	m, ok := s.GetByID(signal.MessageID(author, 1))
+	if !ok {
+		t.Fatal("message should exist by id")
+	}
+	m.Text = "edited"
+	m.EditTimestamps = []int64{2}
+	if err := s.Update(m); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := s.Lookup(author, 1); !ok || got.Text != "edited" {
+		t.Fatalf("lookup by original timestamp failed: %+v %v", got, ok)
+	}
+	if got, ok := s.Lookup(author, 2); !ok || got.Text != "edited" {
+		t.Fatalf("lookup by edit timestamp failed: %+v %v", got, ok)
+	}
+	if _, ok := s.Lookup(author, 99); ok {
+		t.Fatal("unknown timestamp must not be found")
+	}
+}
+
+func TestReloadFromDiskAndChatState(t *testing.T) {
+	path := t.TempDir() + "/messages.json"
+	s, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := "22222222-2222-2222-2222-222222222222"
+	if _, err := s.Add([]signal.Message{{ChatID: chat, Author: chat, Text: "hi", Timestamp: 1, Direction: "incoming", Status: "received"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetChatState(chat, ChatState{ChatID: chat, LastRead: 1, Pinned: true, Draft: "draft"}); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s2.MessagesFor(chat)) != 1 {
+		t.Fatalf("reload lost messages: %+v", s2.MessagesFor(chat))
+	}
+	st := s2.GetChatState(chat)
+	if !st.Pinned || st.LastRead != 1 || st.Draft != "draft" {
+		t.Fatalf("reload lost chat state: %+v", st)
+	}
+	if convs := s2.Conversations(); len(convs) != 1 || convs[0].Unread != 0 {
+		t.Fatalf("read message must not count as unread: %+v", convs)
+	}
+}
+
+func TestOldFormatRenamedToBak(t *testing.T) {
+	path := t.TempDir() + "/messages.json"
+	if err := writeOldStore(path); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.MessagesFor("22222222-2222-2222-2222-222222222222")) != 0 {
+		t.Fatal("old format must not be migrated")
+	}
+	if _, err := os.Stat(path + ".bak"); err != nil {
+		t.Fatalf("old store should be renamed to .bak: %v", err)
+	}
+}
+
+func TestPersistErrorReported(t *testing.T) {
+	// A directory as the store path: writes fail, Add must report it.
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add([]signal.Message{{ChatID: "c", Author: "a", Text: "hi", Timestamp: 1}}); err == nil {
+		t.Fatal("expected persistence error")
 	}
 }
 

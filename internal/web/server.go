@@ -97,11 +97,13 @@ func (s *Server) startEvents() {
 				if ts == 0 {
 					ts = env.DataMessage.Timestamp
 				}
-				if s.store.Add([]signal.Message{{
+				if n, err := s.store.Add([]signal.Message{{
 					ChatID: signal.ChatIDForEnvelope(env), Author: author,
 					Text: env.DataMessage.Message, Timestamp: ts,
 					Direction: "incoming", Status: "received",
-				}}) > 0 {
+				}}); err != nil {
+					log.Printf("store persist error: %v", err)
+				} else if n > 0 {
 					s.broadcast("message")
 				}
 			}); err != nil && s.runCtx.Err() == nil {
@@ -405,13 +407,15 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	if author == "" {
 		author = s.cfg.Account
 	}
-	s.store.Add([]signal.Message{{
+	if _, err := s.store.Add([]signal.Message{{
 		ChatID:    req.ChatID,
 		Author:    author,
 		Text:      req.Text,
 		Timestamp: time.Now().UnixMilli(),
 		Direction: "outgoing", Status: "sent",
-	}})
+	}}); err != nil {
+		log.Printf("store persist error: %v", err)
+	}
 	s.broadcast("message")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
 }
