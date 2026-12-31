@@ -7,68 +7,75 @@
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-<header>
-  <h1>Signal — Local Web</h1>
-  <div id="status" class="status" aria-live="polite">Loading…</div>
-</header>
-<main>
-  <section id="setup" class="panel hidden" aria-label="Account setup">
-    <h2>Account setup</h2>
-    <p><strong>Existing account (phone / Signal Desktop):</strong> use <em>Link</em> below — it adds this web client as a linked device and does <em>not</em> re-register your number. <strong>New number only:</strong> use Register, then enter the SMS verification PIN.</p>
-    <form id="link-form">
-      <label>Device name
-        <input id="link-name" type="text" placeholder="web" value="web">
-      </label>
-      <button type="submit">Link device</button>
-    </form>
-    <div id="link-qr" aria-label="QR code to scan"></div>
-    <p id="link-uri" class="result" aria-live="polite"></p>
-    <p id="link-status" class="result" aria-live="polite"></p>
-    <form id="register-form">
-      <label>Phone number (E.164, new number only)
-        <input id="register-number" type="tel" placeholder="+12025550101" required>
-      </label>
-      <label>Captcha token (optional, only if registration demands one)
-        <input id="register-captcha" type="text" placeholder="signalcaptcha://…">
-      </label>
-      <button type="submit">Register</button>
-    </form>
-    <form id="verify-form">
-      <label>Verification PIN
-        <input id="verify-pin" type="text" inputmode="numeric" placeholder="123456" required>
-      </label>
-      <button type="submit">Verify</button>
-    </form>
-    <p id="setup-result" class="result" aria-live="polite"></p>
-    <p>After linking (or verifying), the server saves the account itself and starts the daemon — no restart needed.</p>
-  </section>
-
-  <aside aria-label="Conversations">
-    <div class="row">
-      <h2>Conversations</h2>
+<div id="banner" class="banner" hidden role="status">Daemon disconnected.</div>
+<div id="layout">
+  <aside id="chat-pane" aria-label="Conversations">
+    <header class="pane-header">
+      <h1>Signal — Local Web</h1>
+      <div id="status" class="status" aria-live="polite">Loading…</div>
       <button id="refresh" type="button">Refresh</button>
+    </header>
+    <input id="chat-filter" type="search" placeholder="Filter chats…" aria-label="Filter chats">
+    <button id="new-chat-btn" type="button">New chat</button>
+    <div id="new-chat-panel" class="hidden" aria-label="New chat">
+      <input id="new-chat-search" type="search" placeholder="Search contacts…" aria-label="Search contacts">
+      <button id="new-chat-lookup" type="button">Look up number</button>
+      <ul id="new-chat-list"></ul>
+      <p id="new-chat-result" class="result" aria-live="polite"></p>
     </div>
     <ul id="conversations"></ul>
-    <form id="new-form">
-      <label>New conversation (E.164)
-        <input id="new-peer" type="tel" placeholder="+12025550101" required>
-      </label>
-      <button type="submit">Open</button>
-    </form>
   </aside>
 
-  <section aria-label="Messages">
-    <h2 id="peer-heading">Select a conversation</h2>
-    <ul id="messages"></ul>
+  <section id="chat-view" aria-label="Messages">
+    <header class="pane-header chat-header">
+      <button id="back-btn" type="button" aria-label="Back to chat list">←</button>
+      <h2 id="peer-heading">Select a conversation</h2>
+      <span id="chat-type"></span>
+    </header>
+    <div id="messages-scroll">
+      <div id="messages-list"></div>
+    </div>
+    <button id="jump-newest" type="button" hidden>Jump to newest</button>
     <form id="send-form">
-      <label>Message
-        <input id="send-text" type="text" placeholder="Type a message…" required>
-      </label>
+      <label class="visually-hidden" for="send-text">Message</label>
+      <textarea id="send-text" placeholder="Type a message…" rows="1"></textarea>
       <button type="submit">Send</button>
     </form>
     <p id="send-result" class="result" aria-live="polite"></p>
   </section>
-</main>
-<script src="/static/app.js"></script>
+</div>
+
+<section id="setup" class="panel hidden" aria-label="Account setup">
+  <h2>Account setup</h2>
+  <p><strong>Existing account (phone / Signal Desktop):</strong> use <em>Link</em> below — it adds this web client as a linked device and does <em>not</em> re-register your number. <strong>New number only:</strong> use Register, then enter the SMS verification PIN.</p>
+  <form id="link-form">
+    <label>Device name
+      <input id="link-name" type="text" placeholder="web" value="web">
+    </label>
+    <button type="submit">Link device</button>
+  </form>
+  <div id="link-qr" aria-label="QR code to scan"></div>
+  <p id="link-uri" class="result" aria-live="polite"></p>
+  <p id="link-status" class="result" aria-live="polite"></p>
+  <form id="register-form">
+    <label>Phone number (E.164, new number only)
+      <input id="register-number" type="tel" placeholder="+12025550101" required>
+    </label>
+    <label>Captcha token (optional, only if registration demands one)
+      <input id="register-captcha" type="text" placeholder="signalcaptcha://…">
+    </label>
+    <button type="submit">Register</button>
+  </form>
+  <form id="verify-form">
+    <label>Verification PIN
+      <input id="verify-pin" type="text" inputmode="numeric" placeholder="123456" required>
+    </label>
+    <button type="submit">Verify</button>
+  </form>
+  <p id="setup-result" class="result" aria-live="polite"></p>
+  <p>After linking (or verifying), the server saves the account itself and starts the daemon — no restart needed.</p>
+</section>
+
+<script type="module" src="/static/js/app.js"></script>
 </body>
 </html>

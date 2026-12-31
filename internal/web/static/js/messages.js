@@ -1,0 +1,204 @@
+import { state } from "./state.js";
+import { api, el } from "./api.js";
+import { makeAvatar } from "./chatlist.js";
+
+const URL_RE = /(https?:\/\/[^\s]+)/g;
+
+function appendTextWithLinks(parent, text) {
+  let last = 0;
+  URL_RE.lastIndex = 0;
+  for (const match of text.matchAll(URL_RE)) {
+    if (match.index > last) parent.appendChild(document.createTextNode(text.slice(last, match.index)));
+    const a = document.createElement("a");
+    a.href = match[0];
+    a.textContent = match[0];
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    parent.appendChild(a);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+}
+
+function dayLabel(ts) {
+  return new Date(ts).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+}
+
+function timeLabel(ts) {
+  return new Date(ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+async function loadContactNames() {
+  if (state.contacts.length) return;
+  try {
+    state.contacts = await (await api("/api/contacts")).json();
+    for (const c of state.contacts) {
+      const name = c.nickName || c.name || (c.profile ? (c.profile.givenName + " " + c.profile.familyName).trim() : "") || c.number;
+      if (c.uuid) state.contactNames.set(c.uuid, name);
+      if (c.number) state.contactNames.set(c.number, name);
+    }
+  } catch (e) { /* names fall back to UUID */ }
+}
+
+function authorName(author) {
+  return state.contactNames.get(author) || author;
+}
+
+function renderMessages() {
+  const container = el("messages-list");
+  if (!container) return;
+  container.innerHTML = "";
+  let lastDay = "";
+  let lastAuthor = "";
+  let lastDirection = "";
+  for (const m of state.messages) {
+    const day = dayLabel(m.timestamp);
+    if (day !== lastDay) {
+      const sep = document.createElement("div");
+      sep.className = "date-sep";
+      sep.textContent = day;
+      container.appendChild(sep);
+      lastDay = day;
+      lastAuthor = "";
+    }
+    const outgoing = m.direction === "outgoing";
+    const newGroup = m.author !== lastAuthor || outgoing !== (lastDirection === "outgoing");
+    lastAuthor = m.author;
+    lastDirection = m.direction;
+    if (state.chatType === "group" && !outgoing && newGroup) {
+      const header = document.createElement("div");
+      header.className = "author-row";
+      header.appendChild(makeAvatar(authorName(m.author), m.author));
+      const name = document.createElement("span");
+      name.className = "author-name";
+      name.textContent = authorName(m.author);
+      header.appendChild(name);
+      container.appendChild(header);
+    }
+    const bubble = document.createElement("div");
+    bubble.className = "bubble" + (outgoing ? " outgoing" : " incoming");
+    bubble.dataset.messageId = m.id || "";
+    if (m.deleted) {
+      bubble.classList.add("deleted");
+      bubble.textContent = "This message was deleted";
+    } else {
+      if (m.quote) {
+        const quote = document.createElement("div");
+        quote.className = "quote";
+        const qAuthor = document.createElement("div");
+        qAuthor.className = "quote-author";
+        qAuthor.textContent = authorName(m.quote.authorUuid || m.quote.author || "");
+        const qText = document.createElement("div");
+        qText.textContent = m.quote.text || "";
+        quote.append(qAuthor, qText);
+        bubble.appendChild(quote);
+      }
+      const body = document.createElement("div");
+      body.className = "bubble-body";
+      if (m.text) appendTextWithLinks(body, m.text);
+      else if (m.attachments && m.attachments.length) body.textContent = "[attachment]";
+      else body.textContent = "";
+      bubble.appendChild(body);
+      if (outgoing && m.status) {
+        const status = document.createElement("span");
+        status.className = "bubble-status";
+        status.textContent = m.status;
+        bubble.appendChild(status);
+      }
+    }
+    const time = document.createElement("span");
+    time.className = "bubble-time";
+    time.textContent = timeLabel(m.timestamp);
+    bubble.appendChild(time);
+    container.appendChild(bubble);
+  }
+}
+
+function scrollContainer() { return el("messages-scroll"); }
+
+function isAtBottom() {
+  const c = scrollContainer();
+  if (!c) return true;
+  return c.scrollHeight - c.scrollTop - c.clientHeight <= 40;
+}
+
+export function scrollToBottom() {
+  const c = scrollContainer();
+  if (c) { c.scrollTop = c.scrollHeight; state.atBottom = true; }
+  const jump = el("jump-newest");
+  if (jump) jump.hidden = true;
+}
+
+export function scrollToFirstUnread(lastRead) {
+  const c = scrollContainer();
+  if (!c || !lastRead) return false;
+  const first = state.messages.find((m) => m.direction === "incoming" && m.timestamp > lastRead);
+  if (!first) return false;
+  const node = c.querySelector('[data-message-id="' + CSS.escape(first.id || "") + '"]');
+  if (node) {
+    c.scrollTop = node.offsetTop - 60;
+    state.atBottom = false;
+    const jump = el("jump-newest");
+    if (jump) jump.hidden = false;
+    return true;
+  }
+  return false;
+}
+
+async function fetchChatState(chatID) {
+  try { return await (await api("/api/chat-state?chat_id=" + encodeURIComponent(chatID))).json(); }
+  catch (e) { return {}; }
+}
+
+export async function loadMessages(opts) {
+  opts = opts || {};
+  if (!state.selectedChat) return;
+  const wasAtBottom = isAtBottom();
+  await loadContactNames();
+  const url = "/api/messages?chat_id=" + encodeURIComponent(state.selectedChat) + "&limit=100";
+  let msgs = [];
+  try { msgs = await (await api(url)).json(); } catch (e) { return; }
+  state.messages = msgs;
+  renderMessages();
+  if (opts.initial) {
+    const cs = await fetchChatState(state.selectedChat);
+    if (!scrollToFirstUnread(cs.last_read)) scrollToBottom();
+  } else if (opts.preserve && !wasAtBottom) {
+    state.atBottom = false;
+    const jump = el("jump-newest");
+    if (jump) jump.hidden = false;
+  } else {
+    scrollToBottom();
+  }
+}
+
+export async function loadOlder() {
+  if (!state.selectedChat || state.loadingOlder || !state.messages.length) return;
+  state.loadingOlder = true;
+  const c = scrollContainer();
+  const before = state.messages[0].timestamp;
+  const oldHeight = c ? c.scrollHeight : 0;
+  const oldTop = c ? c.scrollTop : 0;
+  let older = [];
+  try {
+    older = await (await api("/api/messages?chat_id=" + encodeURIComponent(state.selectedChat) + "&limit=100&before=" + before)).json();
+  } catch (e) { state.loadingOlder = false; return; }
+  state.loadingOlder = false;
+  if (!older.length) return;
+  state.messages = older.concat(state.messages);
+  renderMessages();
+  if (c) c.scrollTop = oldTop + (c.scrollHeight - oldHeight);
+}
+
+export function bindMessagesScroll() {
+  const c = scrollContainer();
+  if (!c) return;
+  c.addEventListener("scroll", () => {
+    state.atBottom = isAtBottom();
+    const jump = el("jump-newest");
+    if (jump) jump.hidden = state.atBottom;
+    if (c.scrollTop < 200) loadOlder();
+  });
+  const jump = el("jump-newest");
+  if (jump) jump.addEventListener("click", scrollToBottom);
+}

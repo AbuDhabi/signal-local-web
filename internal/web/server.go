@@ -520,6 +520,7 @@ func (s *Server) handleChatState(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		state := s.store.GetChatState(chatID)
+		state.ChatID = chatID
 		if req.Draft != nil {
 			state.Draft = *req.Draft
 		}

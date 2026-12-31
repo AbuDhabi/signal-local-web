@@ -54,4 +54,10 @@
   whose `RemoteAddr` or `Host` header is non-loopback (DNS-rebinding
   defence). The daemon itself is also bound to loopback only.
 - **No message content over our SSE.** The UI-facing event stream is
-  only a refresh hint; bodies are fetched over the API.
+  only a refresh hint naming the changed chat; bodies are fetched
+  over the API, and the UI refreshes only that chat (full refresh
+  on reconnect).
+- **Frontend is ES modules** (`static/js/`): api, state, chatlist,
+  messages, composer, setup, newchat, app — no build step. The UI is
+  a full-height two-pane layout (320 px chat list, message view with
+  composer), with CSS-variable light/dark themes.

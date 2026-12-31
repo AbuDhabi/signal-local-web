@@ -157,7 +157,9 @@ cmd/server/main.go        entry point
 internal/config/         ~/.signal/settings.json loading + loopback validation
 internal/signal/        signal-cli daemon (JSON-RPC/SSE) + CLI register/verify
 internal/store/         in-memory + JSON-file message store
-internal/web/           HTTP API, SSE, embedded UI (static/)
+internal/web/           HTTP API, SSE, embedded UI (static/index.html,
+                        styles.css, and js/*.js ES modules: api, state,
+                        chatlist, messages, composer, setup, newchat, app)
 docs/                   architecture, signal-cli setup, security
 ```
 
