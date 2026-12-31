@@ -1,0 +1,351 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AbuDhabi/signal-local-web/internal/config"
+	"github.com/AbuDhabi/signal-local-web/internal/signal"
+	"github.com/AbuDhabi/signal-local-web/internal/store"
+)
+
+// Server wires the HTTP API, the static UI, and the signal-cli daemon
+// event feed. All requests must come from a loopback address; the
+// server only ever binds a loopback address (enforced in config.Validate).
+type Server struct {
+	cfg    *config.Config
+	client signal.Client
+	store  *store.Store
+
+	mu      sync.Mutex
+	subs    map[chan string]struct{}
+}
+
+func New(cfg *config.Config, client signal.Client, st *store.Store) *Server {
+	return &Server{cfg: cfg, client: client, store: st, subs: map[chan string]struct{}{}}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/static/", s.handleStatic)
+	mux.HandleFunc("/api/health", s.handleHealth)
+	mux.HandleFunc("/api/status", s.handleStatus)
+	mux.HandleFunc("/api/register", s.handleRegister)
+	mux.HandleFunc("/api/verify", s.handleVerify)
+	mux.HandleFunc("/api/devices", s.handleDevices)
+	mux.HandleFunc("/api/conversations", s.handleConversations)
+	mux.HandleFunc("/api/messages", s.handleMessages)
+	mux.HandleFunc("/api/send", s.handleSend)
+	mux.HandleFunc("/api/events", s.handleEvents)
+	return s.middleware(mux)
+}
+
+// Run starts the HTTP listener and, when an account is configured,
+// consumes the daemon's /api/v1/events SSE feed (replacing polling).
+// It blocks until ctx is cancelled.
+func (s *Server) Run(ctx context.Context) error {
+	if s.cfg.Account != "" {
+		go func() {
+			if err := s.client.SubscribeEvents(ctx, func(m signal.Message) {
+				if s.store.Add([]signal.Message{m}) > 0 {
+					s.broadcast("message")
+				}
+			}); err != nil && ctx.Err() == nil {
+				log.Printf("events feed stopped: %v", err)
+			}
+		}()
+	}
+	srv := &http.Server{Addr: s.cfg.Addr, Handler: s.Handler()}
+	go func() {
+		<-ctx.Done()
+		_ = srv.Shutdown(context.Background())
+	}()
+	log.Printf("signal-local-web listening on http://%s (loopback only)", s.cfg.Addr)
+	return srv.ListenAndServe()
+}
+
+func (s *Server) broadcast(event string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ch := range s.subs {
+		select {
+		case ch <- event:
+		default: // drop if client is slow; next poll will retry
+		}
+	}
+}
+
+// middleware enforces loopback-only access and (when configured) a
+// bearer token for API routes, plus basic security headers.
+func (s *Server) middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackRequest(r) {
+			http.Error(w, "Forbidden: loopback only", http.StatusForbidden)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" && s.cfg.Token != "" {
+			if !hasToken(r, s.cfg.Token) {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				return
+			}
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isLoopbackRequest(r *http.Request) bool {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	// Host header must also be loopback when present; this blocks DNS
+	// rebinding attempts where a public name resolves to 127.0.0.1.
+	if host != "" && host != "localhost" {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return false
+		}
+	}
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	parsed := net.ParseIP(ip)
+	return parsed != nil && parsed.IsLoopback()
+}
+
+func hasToken(r *http.Request, token string) bool {
+	if auth := r.Header.Get("Authorization"); auth == "Bearer "+token {
+		return true
+	}
+	return r.Header.Get("X-Token") == token
+}
+
+// --- handlers ---
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := staticFS.ReadFile("static/index.html")
+	if err != nil {
+		http.Error(w, "UI not embedded", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Write(data)
+}
+
+func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/static/")
+	if name == "" || strings.Contains(name, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := staticFS.ReadFile("static/" + name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ct := "text/plain; charset=utf-8"
+	switch {
+	case strings.HasSuffix(name, ".css"):
+		ct = "text/css; charset=utf-8"
+	case strings.HasSuffix(name, ".js"):
+		ct = "text/javascript; charset=utf-8"
+	case strings.HasSuffix(name, ".html"):
+		ct = "text/html; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Write(data)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"account":           s.cfg.Account,
+		"signalCliCommand":  strings.Join(s.cfg.CLICommand, " "),
+		"signalCliDaemon":   s.cfg.RPCAddr,
+		"signalCliAvailable": s.client.Available(),
+		"storePath":         filepathJoin(s.cfg.DataDir, "messages.json"),
+	})
+}
+
+func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		Number string `json:"number"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if err := s.client.Register(r.Context(), req.Number); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "registered", "number": req.Number})
+}
+
+func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		PIN string `json:"pin"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if err := s.client.Verify(r.Context(), req.PIN); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "verified"})
+}
+
+func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
+	devs, err := s.client.Devices(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, devs)
+}
+
+func (s *Server) handleConversations(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.store.Conversations())
+}
+
+func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	peer := r.URL.Query().Get("recipient")
+	if peer == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "recipient query parameter required"})
+		return
+	}
+	if !regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`).MatchString(peer) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid recipient"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.store.MessagesFor(peer))
+}
+
+func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		Recipient string `json:"recipient"`
+		Text      string `json:"text"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if req.Text == "" || len(req.Text) > 4096 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "text must be 1-4096 characters"})
+		return
+	}
+	if err := s.client.Send(r.Context(), req.Recipient, req.Text); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	// Record locally so the UI shows the outgoing message immediately,
+	// without waiting for an incoming event.
+	s.store.Add([]signal.Message{{
+		Sender:    s.cfg.Account,
+		Recipient: req.Recipient,
+		Text:      req.Text,
+		Timestamp: time.Now().UnixMilli(),
+		Direction: "outgoing",
+	}})
+	s.broadcast("message")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+}
+
+// handleEvents streams a Server-Sent Events feed. The UI uses it only
+// as a "refresh now" hint; message bodies are fetched via /api/messages,
+// so no message content is pushed over SSE.
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "SSE unsupported", http.StatusInternalServerError)
+		return
+	}
+	ch := make(chan string, 4)
+	s.mu.Lock()
+	s.subs[ch] = struct{}{}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.subs, ch)
+		s.mu.Unlock()
+	}()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	fmt.Fprintf(w, ": ping\n\n")
+	flusher.Flush()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case event := <-ch:
+			fmt.Fprintf(w, "event: %s\ndata: {}\n\n", event)
+			flusher.Flush()
+		}
+	}
+}
+
+// --- helpers ---
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func decodeJSON(r *http.Request, dst any) error {
+	if r.Body == nil {
+		return fmt.Errorf("empty body")
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
+}
+
+func methodNotAllowed(w http.ResponseWriter) {
+	writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+}
+
+func filepathJoin(dir, file string) string {
+	// Avoid importing path/filepath in this file's hot path for a
+	// single call site; os path join is equivalent here.
+	if dir == "" {
+		return file
+	}
+	return strings.TrimSuffix(dir, "/") + "/" + file
+}

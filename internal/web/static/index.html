@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signal — Local Web</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header>
+  <h1>Signal — Local Web</h1>
+  <div id="status" class="status" aria-live="polite">Loading…</div>
+</header>
+<main>
+  <section id="setup" class="panel hidden" aria-label="Account setup">
+    <h2>Account setup</h2>
+    <p>Register this number with <code>signal-cli</code>, then enter the SMS verification PIN. Set <code>SIGNAL_CLI_ACCOUNT</code> to the same number and restart the server before sending.</p>
+    <form id="register-form">
+      <label>Phone number (E.164)
+        <input id="register-number" type="tel" placeholder="+12345678901" required>
+      </label>
+      <button type="submit">Register</button>
+    </form>
+    <form id="verify-form">
+      <label>Verification PIN
+        <input id="verify-pin" type="text" inputmode="numeric" placeholder="123456" required>
+      </label>
+      <button type="submit">Verify</button>
+    </form>
+    <p id="setup-result" class="result" aria-live="polite"></p>
+  </section>
+
+  <aside aria-label="Conversations">
+    <div class="row">
+      <h2>Conversations</h2>
+      <button id="refresh" type="button">Refresh</button>
+    </div>
+    <ul id="conversations"></ul>
+    <form id="new-form">
+      <label>New conversation (E.164)
+        <input id="new-peer" type="tel" placeholder="+12345678901" required>
+      </label>
+      <button type="submit">Open</button>
+    </form>
+  </aside>
+
+  <section aria-label="Messages">
+    <h2 id="peer-heading">Select a conversation</h2>
+    <ul id="messages"></ul>
+    <form id="send-form">
+      <label>Message
+        <input id="send-text" type="text" placeholder="Type a message…" required>
+      </label>
+      <button type="submit">Send</button>
+    </form>
+    <p id="send-result" class="result" aria-live="polite"></p>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

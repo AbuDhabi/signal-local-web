@@ -1,0 +1,65 @@
+package signal
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// writeFakeCLI records its arguments to a file so tests can assert the
+// exact signal-cli invocation (current signal-cli has no --number or
+// --store flags; register/verify use -a and --data-dir).
+func writeFakeCLI(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "signal-cli")
+	script := `#!/bin/sh
+printf '%s' "$*" > ` + filepath.Join(dir, "args") + `
+exit 0
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func readArgs(t *testing.T, bin string) string {
+	t.Helper()
+	dir := filepath.Dir(bin)
+	data, err := os.ReadFile(filepath.Join(dir, "args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestRegisterUsesDashA(t *testing.T) {
+	bin := writeFakeCLI(t)
+	c := NewRegistrationCLI([]string{bin}, "", "/data", 5*time.Second)
+	if err := c.Register(context.Background(), "+11111111111"); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if got := readArgs(t, bin); got != "-a +11111111111 --data-dir /data register" {
+		t.Fatalf("unexpected args: %q", got)
+	}
+}
+
+func TestVerifyUsesConfiguredAccount(t *testing.T) {
+	bin := writeFakeCLI(t)
+	c := NewRegistrationCLI([]string{bin}, "+22222222222", "", 5*time.Second)
+	if err := c.Verify(context.Background(), "123456"); err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if got := readArgs(t, bin); got != "-a +22222222222 verify 123456" {
+		t.Fatalf("unexpected args: %q", got)
+	}
+}
+
+func TestVerifyRequiresAccount(t *testing.T) {
+	c := NewRegistrationCLI([]string{"signal-cli"}, "", "", 5*time.Second)
+	if err := c.Verify(context.Background(), "123456"); err == nil {
+		t.Fatal("expected error without account")
+	}
+}
