@@ -3,6 +3,22 @@ import { api, el, postJSON, setResult } from "./api.js";
 import { loadConversations } from "./chatlist.js";
 import { loadMessages } from "./messages.js";
 
+export function renderReplyBar() {
+  const bar = el("reply-bar");
+  if (!bar) return;
+  if (!state.replyQuote) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  el("reply-bar-text").textContent = "Replying to: " + (state.replyQuote.text || "[message]");
+}
+
+export function setReplyQuote(quote) {
+  state.replyQuote = quote;
+  renderReplyBar();
+}
+
 function renderPreviews() {
   const box = el("attachment-previews");
   if (!box) return;
@@ -86,6 +102,8 @@ export async function loadDraft(chatID) {
 }
 
 export function bindComposer() {
+  const cancel = el("reply-cancel");
+  if (cancel) cancel.addEventListener("click", () => setReplyQuote(null));
   const form = el("send-form");
   const textarea = el("send-text");
   if (!form || !textarea) return;
@@ -143,7 +161,17 @@ export function bindComposer() {
     sendTyping(state.selectedChat, true);
     try {
       const attachments = await uploadPending();
-      await postJSON("/api/send", { chat_id: state.selectedChat, text, attachments });
+      const body = { chat_id: state.selectedChat, text, attachments };
+      if (state.replyQuote) {
+        body.quote = {
+          id: state.replyQuote.id,
+          authorUuid: state.replyQuote.author,
+          text: state.replyQuote.text,
+        };
+        state.replyQuote = null;
+        renderReplyBar();
+      }
+      await postJSON("/api/send", body);
       for (const entry of state.pendingAttachments) URL.revokeObjectURL(entry.url);
       state.pendingAttachments = [];
       renderPreviews();

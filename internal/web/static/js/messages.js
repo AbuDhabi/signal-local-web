@@ -2,6 +2,7 @@ import { state } from "./state.js";
 import { api, el, postJSON } from "./api.js";
 import { makeAvatar } from "./chatlist.js";
 import { loadConversations } from "./chatlist.js";
+import { setReplyQuote } from "./composer.js";
 
 const URL_RE = /(https?:\/\/[^\s]+)/g;
 
@@ -116,6 +117,14 @@ function renderMessages() {
         const qText = document.createElement("div");
         qText.textContent = m.quote.text || "";
         quote.append(qAuthor, qText);
+        quote.classList.add("quote-clickable");
+        quote.addEventListener("click", () => {
+          const targetId = (m.quote.authorUuid || m.quote.author || "") + ":" + m.quote.id;
+          const node = el("messages-scroll").querySelector('[data-message-id="' + CSS.escape(targetId) + '"]');
+          if (node) {
+            el("messages-scroll").scrollTop = node.offsetTop - 60;
+          }
+        });
         bubble.appendChild(quote);
       }
       const body = document.createElement("div");
@@ -184,6 +193,17 @@ function renderMessages() {
     time.className = "bubble-time";
     time.textContent = timeLabel(m.timestamp);
     bubble.appendChild(time);
+    if (!m.deleted) {
+      const reply = document.createElement("button");
+      reply.type = "button";
+      reply.className = "bubble-action";
+      reply.textContent = "Reply";
+      reply.setAttribute("aria-label", "Reply to this message");
+      reply.addEventListener("click", () => {
+        setReplyQuote({ author: m.author, id: m.timestamp, text: m.text });
+      });
+      bubble.appendChild(reply);
+    }
     container.appendChild(bubble);
   }
 }
