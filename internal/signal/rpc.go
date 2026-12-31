@@ -118,6 +118,22 @@ func (d *DaemonClient) SendSyncRequest(ctx context.Context) error {
 	return err
 }
 
+// SendReceipt sends a read receipt for messages from one author
+// (roadmap 4.1): one call per author, with all their unread
+// timestamps. The recipient is a single string (the author's UUID
+// or number).
+func (d *DaemonClient) SendReceipt(ctx context.Context, recipient string, timestamps []int64, typ string) error {
+	if recipient == "" || len(timestamps) == 0 {
+		return fmt.Errorf("sendReceipt requires a recipient and at least one timestamp")
+	}
+	params := map[string]any{"recipient": recipient, "targetTimestamp": timestamps}
+	if typ != "" {
+		params["type"] = typ
+	}
+	_, err := d.call(ctx, "sendReceipt", params)
+	return err
+}
+
 // GetUserStatus looks up a phone number's UUID and registration
 // state via the daemon's `getUserStatus`.
 func (d *DaemonClient) GetUserStatus(ctx context.Context, number string) (UserStatus, error) {

@@ -71,6 +71,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/chat-state", s.handleChatState)
 	mux.HandleFunc("/api/contacts", s.handleContacts)
 	mux.HandleFunc("/api/user-status", s.handleUserStatus)
+	mux.HandleFunc("/api/read", s.handleRead)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -580,6 +581,47 @@ func (s *Server) handleUserStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+// handleRead marks a chat read up to its newest unread incoming
+// message and sends a read receipt, one call per author
+// (roadmap 4.1). A failed receipt is only logged: the local
+// last-read still advances.
+func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		ChatID string `json:"chat_id"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if req.ChatID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id is required"})
+		return
+	}
+	unread := s.store.UnreadByAuthor(req.ChatID)
+	var max int64
+	for author, timestamps := range unread {
+		for _, ts := range timestamps {
+			if ts > max {
+				max = ts
+			}
+		}
+		if err := s.client.SendReceipt(r.Context(), author, timestamps, "read"); err != nil {
+			log.Printf("sendReceipt for %s: %v", author, err)
+		}
+	}
+	if max > 0 {
+		if err := s.store.MarkRead(req.ChatID, max); err != nil {
+			log.Printf("store persist error: %v", err)
+		}
+		s.broadcast(req.ChatID)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "read"})
 }
 
 func parseInt(raw string) (int64, error) {

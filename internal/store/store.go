@@ -212,6 +212,22 @@ func (s *Store) persistLocked() error {
 	return os.Rename(tmp, s.path)
 }
 
+// UnreadByAuthor groups the chat's unread incoming messages by
+// author (roadmap 4.1: one sendReceipt call per author).
+func (s *Store) UnreadByAuthor(chatID string) map[string][]int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lastRead := s.chats[chatID].LastRead
+	out := map[string][]int64{}
+	for _, m := range s.messages {
+		if m.ChatID != chatID || m.Direction != "incoming" || m.Deleted || m.Timestamp <= lastRead {
+			continue
+		}
+		out[m.Author] = append(out[m.Author], m.Timestamp)
+	}
+	return out
+}
+
 // MessagesFor returns the messages in a chat, sorted by timestamp
 // ascending.
 func (s *Store) MessagesFor(chatID string) []signal.Message {

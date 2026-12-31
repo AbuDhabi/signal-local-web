@@ -173,6 +173,34 @@ func TestSubscribeEventsSendsLastEventIDZero(t *testing.T) {
 	}
 }
 
+func TestSendReceiptParams(t *testing.T) {
+	var lastParams string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/rpc", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method string `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		lastParams = string(req.Params)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{},"id":"signal-local-web"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	d := NewDaemonClient(strings.TrimPrefix(srv.URL, "http://"), 5*time.Second)
+	if err := d.SendReceipt(context.Background(), "22222222-2222-2222-2222-222222222222", []int64{10, 30}, "read"); err != nil {
+		t.Fatalf("SendReceipt: %v", err)
+	}
+	if !strings.Contains(lastParams, `"recipient":"22222222-2222-2222-2222-222222222222"`) ||
+		!strings.Contains(lastParams, `"targetTimestamp":[10,30]`) || !strings.Contains(lastParams, `"type":"read"`) {
+		t.Fatalf("receipt params wrong: %s", lastParams)
+	}
+}
+
 func TestParseSSEData(t *testing.T) {
 	env, ok := parseEnvelope([]string{`{"envelope":{"sourceNumber":"+12025550102","timestamp":42,"dataMessage":{"timestamp":42,"message":"hello"}}}`})
 	if !ok || env.SourceNumber != "+12025550102" || env.DataMessage == nil || env.DataMessage.Message != "hello" || env.Timestamp != 42 {

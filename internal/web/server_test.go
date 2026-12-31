@@ -21,6 +21,13 @@ type fakeClient struct {
 	sent       []signal.Message
 	registered string
 	failSend   bool
+	receipts   []fakeReceipt
+}
+
+type fakeReceipt struct {
+	Recipient string
+	Timestamps []int64
+	Type      string
 }
 
 func (f *fakeClient) Available() bool { return true }
@@ -50,6 +57,10 @@ func (f *fakeClient) Groups(_ context.Context) ([]signal.Group, error) {
 	return []signal.Group{{ID: "g1", Name: "Fake Group"}}, nil
 }
 func (f *fakeClient) SendSyncRequest(_ context.Context) error { return nil }
+func (f *fakeClient) SendReceipt(_ context.Context, recipient string, timestamps []int64, typ string) error {
+	f.receipts = append(f.receipts, fakeReceipt{Recipient: recipient, Timestamps: timestamps, Type: typ})
+	return nil
+}
 func (f *fakeClient) Register(_ context.Context, number, _ string) error {
 	f.registered = number
 	return nil
@@ -276,6 +287,39 @@ func TestContactsAndUserStatus(t *testing.T) {
 	var st2 signal.UserStatus
 	if err := json.NewDecoder(rec.Body).Decode(&st2); err != nil || st2.IsRegistered {
 		t.Fatalf("user-status unregistered: %+v %v", st2, err)
+	}
+}
+
+func TestMarkReadSendsReceiptPerAuthor(t *testing.T) {
+	cfg := &config.Config{Addr: "127.0.0.1:8080", CLICommand: []string{"flatpak", "run", "org.asamk.SignalCli"}, Account: "+12025550101", RPCAddr: "127.0.0.1:7584"}
+	st, err := store.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Add([]signal.Message{
+		{ChatID: "group:g1", Author: "22222222-2222-2222-2222-222222222222", Text: "a", Timestamp: 10, Direction: "incoming", Status: "received"},
+		{ChatID: "group:g1", Author: "33333333-3333-3333-3333-333333333333", Text: "b", Timestamp: 20, Direction: "incoming", Status: "received"},
+		{ChatID: "group:g1", Author: "22222222-2222-2222-2222-222222222222", Text: "c", Timestamp: 30, Direction: "incoming", Status: "received"},
+	})
+	fc := &fakeClient{}
+	h := New(cfg, fc, st).Handler()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/read", strings.NewReader(`{"chat_id":"group:g1"}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read: %d %s", rec.Code, rec.Body.String())
+	}
+	if len(fc.receipts) != 2 {
+		t.Fatalf("one receipt per author expected, got %+v", fc.receipts)
+	}
+	if st.GetChatState("group:g1").LastRead != 30 {
+		t.Fatalf("last read should advance to 30, got %d", st.GetChatState("group:g1").LastRead)
+	}
+	if convs := st.Conversations(); len(convs) != 1 || convs[0].Unread != 0 {
+		t.Fatalf("unread should be cleared: %+v", convs)
 	}
 }
 

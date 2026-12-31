@@ -27,6 +27,8 @@ type Client interface {
 	Contacts(ctx context.Context, allRecipients bool) ([]Contact, error)
 	Groups(ctx context.Context) ([]Group, error)
 	SendSyncRequest(ctx context.Context) error
+	// SendReceipt sends a read receipt for one author's messages.
+	SendReceipt(ctx context.Context, recipient string, timestamps []int64, typ string) error
 	Devices(ctx context.Context) ([]Device, error)
 	Register(ctx context.Context, number, captcha string) error
 	Verify(ctx context.Context, pin string) error
@@ -140,6 +142,9 @@ func (c *ClientImpl) Groups(ctx context.Context) ([]Group, error) {
 }
 func (c *ClientImpl) SendSyncRequest(ctx context.Context) error {
 	return c.rpc.SendSyncRequest(ctx)
+}
+func (c *ClientImpl) SendReceipt(ctx context.Context, recipient string, timestamps []int64, typ string) error {
+	return c.rpc.SendReceipt(ctx, recipient, timestamps, typ)
 }
 func (c *ClientImpl) Devices(ctx context.Context) ([]Device, error) {
 	return c.rpc.Devices(ctx)
