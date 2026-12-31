@@ -77,35 +77,15 @@ func (s *Server) startEvents() {
 	s.eventsOnce.Do(func() {
 		go func() {
 			if err := s.client.SubscribeEvents(s.runCtx, func(env signal.Envelope) {
-				// Temporary bridge until 2.4: only plain incoming
-				// data messages become messages; the typed
-				// envelope is applied properly in 2.4.
-				if env.DataMessage == nil || env.DataMessage.Message == "" {
-					return
+				ownUUID, _ := s.client.OwnUUID(s.runCtx)
+				result, err := s.store.ApplyEnvelope(env, ownUUID)
+				if err != nil {
+					log.Printf("apply envelope: %v", err)
 				}
-				author := env.SourceUUID
-				if author == "" {
-					author = env.SourceNumber
-				}
-				if author == "" {
-					author = env.Source
-				}
-				if author == "" {
-					return
-				}
-				ts := env.Timestamp
-				if ts == 0 {
-					ts = env.DataMessage.Timestamp
-				}
-				if n, err := s.store.Add([]signal.Message{{
-					ChatID: signal.ChatIDForEnvelope(env), Author: author,
-					Text: env.DataMessage.Message, Timestamp: ts,
-					Direction: "incoming", Status: "received",
-				}}); err != nil {
-					log.Printf("store persist error: %v", err)
-				} else if n > 0 {
+				if result.Changed {
 					s.broadcast("message")
 				}
+				// ReloadContacts / ReloadGroups are wired in 2.5.
 			}); err != nil && s.runCtx.Err() == nil {
 				log.Printf("events feed stopped: %v", err)
 			}
