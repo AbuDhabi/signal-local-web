@@ -22,6 +22,50 @@ function appendTextWithLinks(parent, text) {
   if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
 }
 
+// Render text with styles/mentions as DOM nodes (roadmap 4.10):
+// ranges are UTF-16 offsets (JavaScript string indexes), sorted
+// and non-overlapping. Links are detected inside plain segments.
+function appendFormattedText(parent, text, m) {
+  const ranges = [];
+  for (const s of (m.text_styles || [])) {
+    if (s.length > 0) ranges.push({ start: s.start, length: s.length, style: s.style });
+  }
+  for (const mn of (m.mentions || [])) {
+    if (mn.length > 0) ranges.push({ start: mn.start, length: mn.length, mention: mn });
+  }
+  ranges.sort((a, b) => a.start - b.start);
+  let pos = 0;
+  let lastEnd = 0;
+  for (const r of ranges) {
+    if (r.start < lastEnd || r.start > text.length) continue;
+    if (r.start > pos) appendTextWithLinks(parent, text.slice(pos, r.start));
+    const segment = text.slice(r.start, Math.min(r.start + r.length, text.length));
+    if (r.mention) {
+      const span = document.createElement("span");
+      span.className = "mention";
+      span.textContent = "@" + (state.contactNames.get(r.mention.uuid || "") || state.contactNames.get(r.mention.number || "") || r.mention.name || r.mention.number || "");
+      parent.appendChild(span);
+    } else {
+      let node;
+      switch (r.style) {
+        case "bold": node = document.createElement("strong"); break;
+        case "italic": node = document.createElement("em"); break;
+        case "strikethrough": node = document.createElement("s"); break;
+        case "monospace": node = document.createElement("code"); break;
+        case "spoiler": node = document.createElement("span"); node.className = "spoiler"; break;
+        default: appendTextWithLinks(parent, segment); node = null; break;
+      }
+      if (node) {
+        appendTextWithLinks(node, segment);
+        parent.appendChild(node);
+      }
+    }
+    pos = r.start + r.length;
+    lastEnd = pos;
+  }
+  if (pos < text.length) appendTextWithLinks(parent, text.slice(pos));
+}
+
 function dayLabel(ts) {
   return new Date(ts).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 }
@@ -129,7 +173,7 @@ function renderMessages() {
       }
       const body = document.createElement("div");
       body.className = "bubble-body";
-      if (m.text) appendTextWithLinks(body, m.text);
+      if (m.text) appendFormattedText(body, m.text, m);
       if (m.attachments && m.attachments.length) {
         for (let i = 0; i < m.attachments.length; i++) {
           const att = m.attachments[i];

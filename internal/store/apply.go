@@ -201,6 +201,8 @@ func (s *Store) applyDataMessage(dm *signal.DataMessage, author, chatID, directi
 		Attachments:   dm.Attachments,
 		ExpiresInSeconds: dm.ExpiresInSeconds,
 		ViewOnce:      dm.ViewOnce,
+		Mentions:      dm.Mentions,
+		TextStyles:    dm.TextStyles,
 	}
 	if direction == "outgoing" {
 		m.Status = "sent"

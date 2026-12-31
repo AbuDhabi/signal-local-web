@@ -32,6 +32,10 @@ type Message struct {
 	Deleted       bool    `json:"deleted,omitempty"`
 	ExpiresInSeconds int `json:"expires_in_seconds,omitempty"`
 	ViewOnce      bool    `json:"view_once,omitempty"`
+	// Mentions and TextStyles are UTF-16 ranges applied by the
+	// frontend (roadmap 4.10).
+	Mentions   []Mention   `json:"mentions,omitempty"`
+	TextStyles []TextStyle `json:"text_styles,omitempty"`
 }
 
 // ReactionEntry is one active reaction on a stored message.

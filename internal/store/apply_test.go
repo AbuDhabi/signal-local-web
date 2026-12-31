@@ -175,6 +175,23 @@ func TestApplyReactionAndDelete(t *testing.T) {
 	}
 }
 
+func TestApplyFormattingRanges(t *testing.T) {
+	s, _ := New("")
+	env := signal.Envelope{SourceUUID: aliceUUID, Timestamp: 100, DataMessage: &signal.DataMessage{
+		Timestamp: 100, Message: "hello @bob world",
+		TextStyles: []signal.TextStyle{{Style: "bold", Start: 0, Length: 5}},
+		Mentions:   []signal.Mention{{UUID: bobUUID, Start: 6, Length: 4}},
+	}}
+	res, _ := s.ApplyEnvelope(env, ownUUID)
+	if !res.Changed {
+		t.Fatal("formatted message should be stored")
+	}
+	msgs := s.MessagesFor(aliceUUID)
+	if len(msgs) != 1 || len(msgs[0].TextStyles) != 1 || len(msgs[0].Mentions) != 1 {
+		t.Fatalf("ranges not stored: %+v", msgs)
+	}
+}
+
 func TestPurgeExpired(t *testing.T) {
 	s, _ := New("")
 	s.Add([]signal.Message{
