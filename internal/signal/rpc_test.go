@@ -38,7 +38,7 @@ func mockDaemon(t *testing.T) *httptest.Server {
 	})
 	mux.HandleFunc("/api/v1/events", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("id:1-1\nevent:receive\ndata:{\"account\":\"+22222222222\",\"envelope\":{\"sourceNumber\":\"+11111111111\",\"timestamp\":1700000000000,\"dataMessage\":{\"timestamp\":1700000000000,\"message\":\"hello\"}}}\n\n"))
+		_, _ = w.Write([]byte("id:1-1\nevent:receive\ndata:{\"account\":\"+12025550101\",\"envelope\":{\"sourceNumber\":\"+12025550102\",\"timestamp\":1700000000000,\"dataMessage\":{\"timestamp\":1700000000000,\"message\":\"hello\"}}}\n\n"))
 		_, _ = w.Write([]byte(":\n"))
 	})
 	return httptest.NewServer(mux)
@@ -51,7 +51,7 @@ func TestDaemonSendAndDevices(t *testing.T) {
 	if !d.Available() {
 		t.Fatal("daemon should answer /api/v1/check")
 	}
-	if err := d.Send(context.Background(), "+11111111111", "hi"); err != nil {
+	if err := d.Send(context.Background(), "+12025550102", "hi"); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	devs, err := d.Devices(context.Background())
@@ -64,11 +64,11 @@ func TestDaemonSendAndDevices(t *testing.T) {
 }
 
 func TestParseSSEData(t *testing.T) {
-	msg, ok := parseSSEData([]string{`{"envelope":{"sourceNumber":"+11111111111","timestamp":42,"dataMessage":{"timestamp":42,"message":"hello"}}}`})
-	if !ok || msg.Sender != "+11111111111" || msg.Text != "hello" || msg.Timestamp != 42 {
+	msg, ok := parseSSEData([]string{`{"envelope":{"sourceNumber":"+12025550102","timestamp":42,"dataMessage":{"timestamp":42,"message":"hello"}}}`})
+	if !ok || msg.Sender != "+12025550102" || msg.Text != "hello" || msg.Timestamp != 42 {
 		t.Fatalf("unexpected: %+v ok=%v", msg, ok)
 	}
-	if _, ok := parseSSEData([]string{`{"envelope":{"sourceNumber":"+111","syncMessage":{}}}`}); ok {
+	if _, ok := parseSSEData([]string{`{"envelope":{"sourceNumber":"+12025550102","syncMessage":{}}}`}); ok {
 		t.Fatal("sync envelopes must be ignored")
 	}
 }

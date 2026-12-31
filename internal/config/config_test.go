@@ -40,12 +40,12 @@ func TestLoadCreatesDefaultsWhenMissing(t *testing.T) {
 
 func TestLoadUsesExistingFileAndFillsMissingKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".signal", "settings.json")
-	writeSettingsFile(t, path, `{"account": "+12345678901", "start_daemon": false, "cli_timeout": "5s"}`)
+	writeSettingsFile(t, path, `{"account": "+12025550101", "start_daemon": false, "cli_timeout": "5s"}`)
 	c, err := LoadFrom(path)
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if c.Account != "+12345678901" || c.StartDaemon || c.CLITimeout.String() != "5s" {
+	if c.Account != "+12025550101" || c.StartDaemon || c.CLITimeout.String() != "5s" {
 		t.Fatalf("explicit values not honoured: %+v", c)
 	}
 	if c.Addr != "127.0.0.1:8080" || c.RPCAddr != "127.0.0.1:7584" || len(c.CLICommand) != 3 || c.DataDir != "./data" {

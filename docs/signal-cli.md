@@ -93,12 +93,12 @@ the web server; it starts the daemon:
 
 ```sh
 # 1. Register via the UI (POST /api/register) or manually:
-flatpak run org.asamk.SignalCli -a +12345678901 register
+flatpak run org.asamk.SignalCli -a +12025550101 register
 
 # 2. Verify with the SMS code (UI POST /api/verify, or manually):
-flatpak run org.asamk.SignalCli -a +12345678901 verify 123456
+flatpak run org.asamk.SignalCli -a +12025550101 verify 123456
 
-# 3. Set "account" to "+12345678901" in ~/.signal/settings.json, then
+# 3. Set "account" to "+12025550101" in ~/.signal/settings.json, then
 #    run the web server; it starts the daemon:
 ./bin/signal-local-web
 ```

@@ -48,7 +48,7 @@ make build
 
 On first run the server creates `~/.signal/settings.json` with defaults
 (if `~/.signal` or the file does not exist). Set `"account"` in that
-file to your E.164 number (e.g. `"+12345678901"`) and restart before
+file to your E.164 number (e.g. `"+12025550101"`) and restart before
 sending/receiving.
 
 Setup (first run):
@@ -80,7 +80,7 @@ missing from an existing file fall back to the defaults. See
 |---|---|---|
 | `web_addr` | `127.0.0.1:8080` | Bind address; must be loopback. |
 | `cli_command` | `flatpak run org.asamk.SignalCli` | signal-cli invocation prefix (whitespace-split, no quoting). Use e.g. `"signal-cli"` for a plain binary install. |
-| `account` | _(empty)_ | Your E.164 number, e.g. `"+12345678901"`. |
+| `account` | _(empty)_ | Your E.164 number, e.g. `"+12025550101"`. |
 | `cli_data_dir` | _(empty)_ | Optional `--data-dir` for signal-cli. |
 | `cli_http_addr` | `127.0.0.1:7584` | signal-cli daemon `--http` address (must be loopback). |
 | `start_daemon` | `true` | Auto-start the daemon; set `false` to run it yourself. |
@@ -107,9 +107,47 @@ missing from an existing file fall back to the defaults. See
 ## Development
 
 ```sh
-make check   # vet + tests + build
+make check   # vet + tests + build (server and fake daemon)
 make run     # go run ./cmd/server
 ```
+
+### Fake daemon (no real account)
+
+`cmd/fakedaemon` mimics the signal-cli HTTP daemon — `/api/v1/check`,
+`/api/v1/rpc` (canned contacts, groups and devices; every call is logged),
+`/api/v1/events` (SSE with `Last-Event-ID` replay) — plus `POST /inject`,
+which pushes any envelope to connected clients. Run it against a throwaway
+home folder, on different ports, with `"start_daemon": false`:
+
+```sh
+# Terminal 1 — fake daemon:
+go run ./cmd/fakedaemon -addr 127.0.0.1:7590
+
+# Terminal 2 — app against it (throwaway HOME; remove afterwards):
+FAKE_HOME="$(pwd)/.fake-home"
+mkdir -p "$FAKE_HOME/.signal" "$FAKE_HOME/data"
+cat > "$FAKE_HOME/.signal/settings.json" <<EOF
+{
+  "web_addr": "127.0.0.1:8081",
+  "account": "+12025550101",
+  "cli_http_addr": "127.0.0.1:7590",
+  "start_daemon": false,
+  "data_dir": "$FAKE_HOME/data"
+}
+EOF
+HOME="$FAKE_HOME" ./bin/signal-local-web
+# open http://127.0.0.1:8081
+```
+
+Then inject a message (a bare envelope is wrapped with the fake account):
+
+```sh
+curl -X POST http://127.0.0.1:7590/inject -H 'Content-Type: application/json' \
+  -d '{"sourceNumber":"+12025550102","timestamp":1700000000000,"dataMessage":{"timestamp":1700000000000,"message":"hello from fake"}}'
+```
+
+It should appear in the browser with no real account involved. Sending
+from the UI calls the fake daemon's `send` and is logged there.
 
 Layout:
 

@@ -1,7 +1,7 @@
 {
   "web_addr": "127.0.0.1:8080",
   "cli_command": "flatpak run org.asamk.SignalCli",
-  "account": "+10000000000",
+  "account": "+12025550101",
   "cli_data_dir": "",
   "cli_http_addr": "127.0.0.1:7584",
   "start_daemon": true,

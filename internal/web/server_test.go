@@ -36,12 +36,12 @@ func (f *fakeClient) StartLink(_ string) (string, string, error) {
 	return "sgnl://linkdevice?uuid=test", `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>`, nil
 }
 func (f *fakeClient) LinkStatus() signal.LinkStatus {
-	return signal.LinkStatus{State: "linked", URI: "sgnl://linkdevice?uuid=test", Account: "+22222222222"}
+	return signal.LinkStatus{State: "linked", URI: "sgnl://linkdevice?uuid=test", Account: "+12025550101"}
 }
 
 func setup(t *testing.T) http.Handler {
 	t.Helper()
-	cfg := &config.Config{Addr: "127.0.0.1:8080", CLICommand: []string{"flatpak", "run", "org.asamk.SignalCli", "signal-cli"}, Account: "+22222222222", RPCAddr: "127.0.0.1:7584"}
+	cfg := &config.Config{Addr: "127.0.0.1:8080", CLICommand: []string{"flatpak", "run", "org.asamk.SignalCli", "signal-cli"}, Account: "+12025550101", RPCAddr: "127.0.0.1:7584"}
 	st, err := store.New("")
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestHealthAndSend(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(`{"recipient":"+11111111111","text":"hi"}`))
+	req = httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(`{"recipient":"+12025550102","text":"hi"}`))
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Host = "127.0.0.1:8080"
 	h.ServeHTTP(rec, req)
@@ -70,7 +70,7 @@ func TestHealthAndSend(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/messages?recipient=%2B11111111111", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/messages?recipient=%2B12025550102", nil)
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Host = "127.0.0.1:8080"
 	h.ServeHTTP(rec, req)
@@ -103,7 +103,7 @@ func TestLinkEndpoints(t *testing.T) {
 		State   string `json:"state"`
 		Account string `json:"account"`
 	}
-	if err := json.NewDecoder(rec.Body).Decode(&st); err != nil || st.State != "linked" || st.Account != "+22222222222" {
+	if err := json.NewDecoder(rec.Body).Decode(&st); err != nil || st.State != "linked" || st.Account != "+12025550101" {
 		t.Fatalf("link status: %d %v", rec.Code, st)
 	}
 }

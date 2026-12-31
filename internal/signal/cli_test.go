@@ -38,21 +38,21 @@ func readArgs(t *testing.T, bin string) string {
 func TestRegisterUsesDashA(t *testing.T) {
 	bin := writeFakeCLI(t)
 	c := NewRegistrationCLI([]string{bin}, "", "/data", 5*time.Second)
-	if err := c.Register(context.Background(), "+11111111111"); err != nil {
+	if err := c.Register(context.Background(), "+12025550102"); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	if got := readArgs(t, bin); got != "-a +11111111111 --data-dir /data register" {
+	if got := readArgs(t, bin); got != "-a +12025550102 --data-dir /data register" {
 		t.Fatalf("unexpected args: %q", got)
 	}
 }
 
 func TestVerifyUsesConfiguredAccount(t *testing.T) {
 	bin := writeFakeCLI(t)
-	c := NewRegistrationCLI([]string{bin}, "+22222222222", "", 5*time.Second)
+	c := NewRegistrationCLI([]string{bin}, "+12025550101", "", 5*time.Second)
 	if err := c.Verify(context.Background(), "123456"); err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
-	if got := readArgs(t, bin); got != "-a +22222222222 verify 123456" {
+	if got := readArgs(t, bin); got != "-a +12025550101 verify 123456" {
 		t.Fatalf("unexpected args: %q", got)
 	}
 }
