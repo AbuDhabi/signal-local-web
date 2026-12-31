@@ -102,8 +102,16 @@ missing from an existing file fall back to the defaults. See
 | `/api/devices` | GET | `signal-cli list-devices`. |
 | `/api/conversations` | GET | Chat list with display names, chat type and last message. |
 | `/api/messages?chat_id=<chat id>` | GET | Thread for one chat (UUID, `group:<base64 id>`, or own UUID for Note to Self). |
-| `/api/send` | POST | `{chat_id, text}` (≤ 64 KB) — send via signal-cli with a chosen timestamp; stored as `sending`, then `sent` or `failed`. |
-| `/api/events` | GET | SSE "refresh" hint when new messages arrive. |
+| `/api/send` | POST | `{chat_id, text?, attachments?, quote?}` — send via signal-cli with a chosen timestamp; stored as `sending`, then `sent` or `failed`. Attachments are uploaded filenames (see `/api/upload`). |
+| `/api/upload` | POST | multipart `file` (≤ 100 MB) — stores the file under `data_dir/attachments` and returns its filename for `/api/send`. |
+| `/api/read` | POST | `{chat_id}` — mark read; sends one read receipt per author. |
+| `/api/typing` | POST | `{chat_id, stop}` — typing indicator. |
+| `/api/attachment` | GET | `?message_id=&index=` — fetch an attachment via `getAttachment`; only common raster image/audio/video types are served inline, everything else is a download. |
+| `/api/retry` | POST | `{chat_id, timestamp}` — resend a failed outgoing message with a fresh timestamp. |
+| `/api/react` | POST | `{chat_id, author, timestamp, emoji, remove}` — send or remove a reaction. |
+| `/api/edit` | POST | `{chat_id, timestamp, text}` — edit one of our messages (24 h limit). |
+| `/api/delete` | POST | `{chat_id, timestamp, scope: "everyone"|"me"}` — delete for everyone (24 h limit) or locally only. |
+| `/api/events` | GET | SSE "refresh" hint (and typing hints) when new messages arrive. |
 
 ## Development
 

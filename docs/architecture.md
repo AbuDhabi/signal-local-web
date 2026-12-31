@@ -39,6 +39,16 @@
    served from the local store. Contacts and groups are loaded
    from `listContacts`/`listGroups` when the daemon comes up and
    reloaded on sync events.
+6. **Messaging features:** opening a chat marks it read (`POST
+   /api/read`, one `sendReceipt` per author); delivery status only
+   moves forward; typing indicators flow through UI SSE without
+   being stored; attachments are uploaded to `data_dir/attachments`
+   and sent as data URIs, and received ones are fetched with
+   `getAttachment` (inline only for safe raster image/audio/video
+   types); replies, reactions, edits and deletes go through
+   `send`/`sendReaction`/`remoteDelete`; disappearing messages
+   are purged from send/read time; formatting (styles/mentions)
+   is applied in the browser as DOM nodes.
 
 ## Design decisions
 
