@@ -422,10 +422,12 @@ func dieWithParentPrefix(command []string) []string {
 	return append([]string{}, command...)
 }
 
-// StartDaemon runs `signal-cli -a <account> [--data-dir <dir>] daemon
-// --http <rpcAddr> --no-receive-stdout` and waits for /api/v1/check.
-// If the account is empty (setup phase) or starting is disabled, it is
-// a no-op; the server then still serves the UI and register/verify.
+// StartDaemon starts `signal-cli -a <account> [--data-dir <dir>] daemon
+// --http <rpcAddr> --no-receive-stdout --ignore-stories` in the
+// background (returns at once) and restarts it with a growing delay
+// if it exits. If the account is empty (setup phase) or starting is
+// disabled, it is a no-op; the server then still serves the UI and
+// register/verify.
 func (c *ClientImpl) StartDaemon(ctx context.Context) error {
 	if !c.startDaemon {
 		c.setDaemonState("disabled", "start_daemon is false in settings.json")
@@ -445,12 +447,48 @@ func (c *ClientImpl) StartDaemon(ctx context.Context) error {
 		log.Printf("warning: %q not found in PATH; daemon not started", c.command[0])
 		return nil
 	}
+	// Start in the background so the web page loads at once; the
+	// loop restarts the daemon with a growing delay if it exits.
+	go c.daemonLoop(ctx)
+	return nil
+}
+
+// daemonLoop starts the daemon, waits for it to exit or time out,
+// then retries after a delay that doubles (capped at 30s) and
+// resets after a run that reached "up".
+func (c *ClientImpl) daemonLoop(ctx context.Context) {
+	delay := time.Second
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		if c.startDaemonAttempt(ctx) {
+			delay = time.Second
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		if delay < 30*time.Second {
+			delay *= 2
+		}
+	}
+}
+
+// startDaemonAttempt runs one daemon attempt: start the process,
+// wait for /api/v1/check up to CLITimeout, then (if it came up)
+// wait for it to exit. Returns true only if the daemon reached "up".
+func (c *ClientImpl) startDaemonAttempt(ctx context.Context) bool {
 	args := dieWithParentPrefix(c.command)
 	args = append(args, "-a", c.account)
 	if c.dataDir != "" {
 		args = append(args, "--data-dir", c.dataDir)
 	}
-	args = append(args, "daemon", "--http", c.rpcAddr, "--no-receive-stdout")
+	args = append(args, "daemon", "--http", c.rpcAddr, "--no-receive-stdout", "--ignore-stories")
 	cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 	var output bytes.Buffer
 	cmd.Stdout = io.MultiWriter(os.Stderr, &output)
@@ -458,14 +496,10 @@ func (c *ClientImpl) StartDaemon(ctx context.Context) error {
 	if err := cmd.Start(); err != nil {
 		c.setDaemonState("failed", fmt.Sprintf("failed to start daemon: %v", err))
 		log.Printf("warning: failed to start signal-cli daemon: %v", err)
-		return nil
+		return false
 	}
 	c.daemonCmd = cmd
 	c.setDaemonState("starting", fmt.Sprintf("starting %s", strings.Join(args, " ")))
-	// Wait for /api/v1/check, up to CLITimeout (a Flatpak/Java daemon
-	// can take well over 10s to start). A Wait goroutine reports an
-	// early exit (e.g. unregistered account) instead of waiting out
-	// the deadline.
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	wait := c.timeout
@@ -477,7 +511,20 @@ func (c *ClientImpl) StartDaemon(ctx context.Context) error {
 		if c.Available() {
 			c.setDaemonState("up", fmt.Sprintf("up at http://%s", c.rpcAddr))
 			log.Printf("signal-cli daemon up at http://%s", c.rpcAddr)
-			return nil
+			// Stay "up" until the process exits, so a later exit
+			// is reported (and restarted by daemonLoop).
+			select {
+			case err := <-done:
+				detail := fmt.Sprintf("daemon exited: %v", err)
+				if tail := daemonOutputTail(&output); tail != "" {
+					detail += "\n" + tail
+				}
+				c.setDaemonState("exited", detail)
+				log.Printf("warning: signal-cli daemon exited: %v", err)
+				return true
+			case <-ctx.Done():
+				return true
+			}
 		}
 		select {
 		case err := <-done:
@@ -490,15 +537,18 @@ func (c *ClientImpl) StartDaemon(ctx context.Context) error {
 			if tail := daemonOutputTail(&output); tail != "" {
 				log.Printf("daemon output: %s", tail)
 			}
-			return nil
+			return false
 		case <-ctx.Done():
-			return nil
+			return false
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+	// Not ready within the timeout: kill it and let the loop retry.
+	_ = cmd.Process.Kill()
+	<-done
 	c.setDaemonState("timeout", fmt.Sprintf("daemon did not become ready at http://%s within %s", c.rpcAddr, wait))
 	log.Printf("warning: signal-cli daemon did not become ready at http://%s within %s", c.rpcAddr, wait)
-	return nil
+	return false
 }
 
 // daemonOutputTail returns the last 500 bytes of captured daemon

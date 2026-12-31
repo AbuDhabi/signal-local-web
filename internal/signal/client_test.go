@@ -31,18 +31,30 @@ func writeFakeDaemon(t *testing.T, behaviour string) string {
 	return path
 }
 
-func TestStartDaemonReportsEarlyExit(t *testing.T) {
-	bin := writeFakeDaemon(t, "exit")
-	c := NewClient([]string{bin}, "+12025550101", "", "127.0.0.1:7584", true, 30*time.Second)
-	defer c.StopDaemon()
-	if err := c.StartDaemon(context.Background()); err != nil {
-		t.Fatalf("StartDaemon should be non-fatal: %v", err)
+func waitForDaemonState(t *testing.T, c *ClientImpl, want string) string {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if state, detail := c.DaemonState(); state == want {
+			return detail
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	state, detail := c.DaemonState()
-	if state != "exited" {
-		t.Fatalf("expected state exited, got %q (%s)", state, detail)
+	t.Fatalf("expected state %q, got %q (%s)", want, state, detail)
+	return ""
+}
+
+func TestStartDaemonReportsEarlyExit(t *testing.T) {
+	bin := writeFakeDaemon(t, "exit")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := NewClient([]string{bin}, "+12025550101", "", "127.0.0.1:7584", true, 30*time.Second)
+	defer c.StopDaemon()
+	if err := c.StartDaemon(ctx); err != nil {
+		t.Fatalf("StartDaemon should be non-fatal: %v", err)
 	}
-	if !strings.Contains(detail, "not registered") {
+	if detail := waitForDaemonState(t, c, "exited"); !strings.Contains(detail, "not registered") {
 		t.Fatalf("detail should include daemon output, got %q", detail)
 	}
 }
@@ -156,12 +168,12 @@ func TestDieWithParentPrefix(t *testing.T) {
 
 func TestStartDaemonTimeout(t *testing.T) {
 	bin := writeFakeDaemon(t, "sleep")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	c := NewClient([]string{bin}, "+12025550101", "", "127.0.0.1:7584", true, time.Second)
 	defer c.StopDaemon()
-	if err := c.StartDaemon(context.Background()); err != nil {
+	if err := c.StartDaemon(ctx); err != nil {
 		t.Fatalf("StartDaemon should be non-fatal: %v", err)
 	}
-	if state, _ := c.DaemonState(); state != "timeout" {
-		t.Fatalf("expected timeout, got %q", state)
-	}
+	waitForDaemonState(t, c, "timeout")
 }
