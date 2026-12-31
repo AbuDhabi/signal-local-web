@@ -105,6 +105,8 @@ body {
 .quote-author { font-weight: bold; font-size: 0.85em; }
 #jump-newest { align-self: center; margin: 0.5rem; }
 #typing-indicator { align-self: flex-start; color: var(--muted); font-size: 0.85em; padding: 0.25rem 1rem; }
+.bubble-image { display: block; max-width: 100%; max-height: 300px; border-radius: 0.5rem; cursor: pointer; }
+.bubble audio, .bubble video { display: block; max-width: 100%; }
 #send-form { display: flex; gap: 0.5rem; padding: 1rem; border-top: 1px solid var(--border); }
 #send-text { flex: 1; padding: 0.4rem; border: 1px solid var(--border); border-radius: 0.25rem; background: var(--surface); color: var(--text); resize: none; }
 button { padding: 0.4rem; border: 1px solid var(--border); border-radius: 0.25rem; background: var(--surface); color: var(--text); cursor: pointer; }

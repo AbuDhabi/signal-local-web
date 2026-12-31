@@ -57,6 +57,12 @@ func (f *fakeClient) Groups(_ context.Context) ([]signal.Group, error) {
 	return []signal.Group{{ID: "g1", Name: "Fake Group"}}, nil
 }
 func (f *fakeClient) SendSyncRequest(_ context.Context) error { return nil }
+func (f *fakeClient) GetAttachment(_ context.Context, id, _ string) ([]byte, error) {
+	if id == "" {
+		return nil, fmt.Errorf("missing id")
+	}
+	return []byte("fake-attachment-bytes"), nil
+}
 func (f *fakeClient) SendTyping(_ context.Context, chatID string, stop bool) error {
 	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: "typing:" + fmt.Sprint(stop)})
 	return nil
@@ -347,6 +353,36 @@ func TestRetryFailedMessage(t *testing.T) {
 	msgs := st.MessagesFor("22222222-2222-2222-2222-222222222222")
 	if len(msgs) != 1 || msgs[0].Status != "sent" || msgs[0].Text != "hi" || msgs[0].Timestamp == 42 {
 		t.Fatalf("retry should replace the failed entry with a sent one: %+v", msgs)
+	}
+}
+
+func TestAttachmentInlineVsDownload(t *testing.T) {
+	cfg := &config.Config{Addr: "127.0.0.1:8080", CLICommand: []string{"flatpak", "run", "org.asamk.SignalCli"}, Account: "+12025550101", RPCAddr: "127.0.0.1:7584"}
+	st, err := store.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Add([]signal.Message{
+		{ID: "22222222-2222-2222-2222-222222222222:1", ChatID: "22222222-2222-2222-2222-222222222222", Author: "22222222-2222-2222-2222-222222222222", Timestamp: 1, Direction: "incoming",
+			Attachments: []signal.Attachment{
+				{ID: "a1", ContentType: "image/png", Filename: "pic.png"},
+				{ID: "a2", ContentType: "text/html", Filename: "evil.html"},
+			}},
+	})
+	h := New(cfg, &fakeClient{}, st).Handler()
+	get := func(q string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/attachment?message_id=22222222-2222-2222-2222-222222222222:1&index=" + q, nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Host = "127.0.0.1:8080"
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := get("0"); rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" || rec.Header().Get("Content-Disposition") != "" {
+		t.Fatalf("image must be inline: %d %v", rec.Code, rec.Header())
+	}
+	if rec := get("1"); rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatalf("HTML must be a download: %d %v", rec.Code, rec.Header())
 	}
 }
 

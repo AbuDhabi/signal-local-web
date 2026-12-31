@@ -121,8 +121,42 @@ function renderMessages() {
       const body = document.createElement("div");
       body.className = "bubble-body";
       if (m.text) appendTextWithLinks(body, m.text);
-      else if (m.attachments && m.attachments.length) body.textContent = "[attachment]";
-      else body.textContent = "";
+      if (m.attachments && m.attachments.length) {
+        for (let i = 0; i < m.attachments.length; i++) {
+          const att = m.attachments[i];
+          const url = "/api/attachment?message_id=" + encodeURIComponent(m.id || "") + "&index=" + i;
+          const ct = (att.contentType || "").toLowerCase();
+          if (ct.startsWith("image/") && att.id) {
+            const img = document.createElement("img");
+            img.src = url;
+            img.alt = att.filename || "image";
+            img.className = "bubble-image";
+            if (att.width && att.height) {
+              img.style.aspectRatio = att.width + "/" + att.height;
+            }
+            img.addEventListener("click", () => window.open(url, "_blank"));
+            body.appendChild(img);
+          } else if (ct.startsWith("audio/") && att.id) {
+            const audio = document.createElement("audio");
+            audio.controls = true;
+            audio.src = url;
+            body.appendChild(audio);
+          } else if (ct.startsWith("video/") && att.id) {
+            const video = document.createElement("video");
+            video.controls = true;
+            video.src = url;
+            if (att.width && att.height) video.style.aspectRatio = att.width + "/" + att.height;
+            body.appendChild(video);
+          } else {
+            const a = document.createElement("a");
+            a.href = url;
+            a.textContent = att.filename || "[attachment]";
+            a.download = att.filename || "";
+            body.appendChild(a);
+          }
+        }
+      }
+      if (!m.text && !m.attachments?.length && m.view_once) body.textContent = "View-once message";
       bubble.appendChild(body);
       if (outgoing && m.status) {
         const status = document.createElement("span");

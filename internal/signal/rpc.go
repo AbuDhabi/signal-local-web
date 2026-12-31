@@ -3,6 +3,7 @@ package signal
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -152,6 +153,32 @@ func (d *DaemonClient) SendTyping(ctx context.Context, chatID string, stop bool)
 	}
 	_, err := d.call(ctx, "sendTyping", params)
 	return err
+}
+
+// GetAttachment fetches one attachment of a chat (roadmap 4.4)
+// via the daemon's getAttachment, returning the decoded bytes.
+// The daemon returns {data: "<base64>"}.
+func (d *DaemonClient) GetAttachment(ctx context.Context, id, chatID string) ([]byte, error) {
+	if id == "" {
+		return nil, fmt.Errorf("attachment id must not be empty")
+	}
+	params := map[string]any{"id": id}
+	if IsGroupChat(chatID) {
+		params["groupId"] = strings.TrimPrefix(chatID, "group:")
+	} else if chatID != "" {
+		params["recipient"] = chatID
+	}
+	raw, err := d.call(ctx, "getAttachment", params)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Data string `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, fmt.Errorf("unparseable getAttachment result: %w", err)
+	}
+	return base64.StdEncoding.DecodeString(res.Data)
 }
 
 // GetUserStatus looks up a phone number's UUID and registration

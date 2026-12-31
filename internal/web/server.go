@@ -76,6 +76,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/read", s.handleRead)
 	mux.HandleFunc("/api/retry", s.handleRetry)
 	mux.HandleFunc("/api/typing", s.handleTyping)
+	mux.HandleFunc("/api/attachment", s.handleAttachment)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -738,6 +739,75 @@ func (s *Server) handleRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcast(req.ChatID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+}
+
+// inlineAttachmentTypes are the only attachment types served
+// inline (roadmap 4.4 security): common raster images, audio
+// and video. Everything else — especially HTML and SVG — is a
+// download with Content-Disposition: attachment.
+var inlineAttachmentTypes = map[string]bool{
+	"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true,
+	"audio/mpeg": true, "audio/ogg": true, "audio/opus": true,
+	"audio/wav": true, "audio/x-wav": true,
+	"video/mp4": true, "video/webm": true, "video/x-m4v": true,
+}
+
+// handleAttachment serves one attachment of a stored message via
+// the daemon's getAttachment.
+func (s *Server) handleAttachment(w http.ResponseWriter, r *http.Request) {
+	msgID := r.URL.Query().Get("message_id")
+	idx := 0
+	if raw := r.URL.Query().Get("index"); raw != "" {
+		if n, err := parseInt(raw); err == nil && n >= 0 {
+			idx = int(n)
+		}
+	}
+	if msgID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "message_id query parameter required"})
+		return
+	}
+	msg, ok := s.store.GetByID(msgID)
+	if !ok || idx >= len(msg.Attachments) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "attachment not found"})
+		return
+	}
+	att := msg.Attachments[idx]
+	data, err := s.client.GetAttachment(r.Context(), att.ID, msg.ChatID)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	ct := strings.ToLower(att.ContentType)
+	if inlineAttachmentTypes[ct] {
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+		w.Write(data)
+		return
+	}
+	name := att.Filename
+	if name == "" {
+		name = "download"
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="` + sanitizeFilename(name) + `"`)
+	w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+	w.Write(data)
+}
+
+func sanitizeFilename(name string) string {
+	var out strings.Builder
+	for _, r := range name {
+		switch {
+		case r == '"' || r == '\\' || r < 0x20:
+			continue
+		default:
+			out.WriteRune(r)
+		}
+	}
+	if out.Len() == 0 {
+		return "download"
+	}
+	return out.String()
 }
 
 func parseInt(raw string) (int64, error) {

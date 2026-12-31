@@ -31,6 +31,8 @@ type Client interface {
 	SendReceipt(ctx context.Context, recipient string, timestamps []int64, typ string) error
 	// SendTyping sends a typing indicator (stop=true ends it).
 	SendTyping(ctx context.Context, chatID string, stop bool) error
+	// GetAttachment fetches an attachment's bytes by id.
+	GetAttachment(ctx context.Context, id, chatID string) ([]byte, error)
 	Devices(ctx context.Context) ([]Device, error)
 	Register(ctx context.Context, number, captcha string) error
 	Verify(ctx context.Context, pin string) error
@@ -150,6 +152,9 @@ func (c *ClientImpl) SendReceipt(ctx context.Context, recipient string, timestam
 }
 func (c *ClientImpl) SendTyping(ctx context.Context, chatID string, stop bool) error {
 	return c.rpc.SendTyping(ctx, chatID, stop)
+}
+func (c *ClientImpl) GetAttachment(ctx context.Context, id, chatID string) ([]byte, error) {
+	return c.rpc.GetAttachment(ctx, id, chatID)
 }
 func (c *ClientImpl) Devices(ctx context.Context) ([]Device, error) {
 	return c.rpc.Devices(ctx)
