@@ -32,7 +32,7 @@ func (f *fakeClient) Register(_ context.Context, number, _ string) error {
 func (f *fakeClient) Verify(_ context.Context, _ string) error           { return nil }
 func (f *fakeClient) RegisteredNumber() string                           { return f.registered }
 func (f *fakeClient) Devices(_ context.Context) ([]signal.Device, error) { return nil, nil }
-func (f *fakeClient) SubscribeEvents(ctx context.Context, _ func(signal.Message)) error {
+func (f *fakeClient) SubscribeEvents(ctx context.Context, _ func(signal.Envelope)) error {
 	<-ctx.Done()
 	return ctx.Err()
 }

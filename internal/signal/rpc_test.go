@@ -83,14 +83,14 @@ func TestSubscribeEventsSendsLastEventIDZero(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	d := NewDaemonClient(strings.TrimPrefix(srv.URL, "http://"), 5*time.Second)
-	got := make(chan Message, 1)
+	got := make(chan Envelope, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- d.SubscribeEvents(ctx, func(m Message) { got <- m }) }()
+	go func() { done <- d.SubscribeEvents(ctx, func(env Envelope) { got <- env }) }()
 	select {
-	case m := <-got:
-		if m.Text != "hello" || m.Sender != "+12025550102" {
-			t.Fatalf("unexpected message: %+v", m)
+	case env := <-got:
+		if env.DataMessage == nil || env.DataMessage.Message != "hello" || env.SourceNumber != "+12025550102" {
+			t.Fatalf("unexpected envelope: %+v", env)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no message delivered")
@@ -112,11 +112,11 @@ func TestSubscribeEventsSendsLastEventIDZero(t *testing.T) {
 }
 
 func TestParseSSEData(t *testing.T) {
-	msg, ok := parseSSEData([]string{`{"envelope":{"sourceNumber":"+12025550102","timestamp":42,"dataMessage":{"timestamp":42,"message":"hello"}}}`})
-	if !ok || msg.Sender != "+12025550102" || msg.Text != "hello" || msg.Timestamp != 42 {
-		t.Fatalf("unexpected: %+v ok=%v", msg, ok)
+	env, ok := parseEnvelope([]string{`{"envelope":{"sourceNumber":"+12025550102","timestamp":42,"dataMessage":{"timestamp":42,"message":"hello"}}}`})
+	if !ok || env.SourceNumber != "+12025550102" || env.DataMessage == nil || env.DataMessage.Message != "hello" || env.Timestamp != 42 {
+		t.Fatalf("unexpected: %+v ok=%v", env, ok)
 	}
-	if _, ok := parseSSEData([]string{`{"envelope":{"sourceNumber":"+12025550102","syncMessage":{}}}`}); ok {
-		t.Fatal("sync envelopes must be ignored")
+	if _, ok := parseEnvelope([]string{`{"envelope":{"sourceNumber":"+12025550102","syncMessage":{}}}`}); !ok {
+		t.Fatal("sync envelopes must parse (they are handled later)")
 	}
 }

@@ -24,8 +24,8 @@ type Client interface {
 	Verify(ctx context.Context, pin string) error
 	// RegisteredNumber returns the number most recently registered, or "".
 	RegisteredNumber() string
-	// SubscribeEvents blocks until ctx ends, forwarding incoming messages.
-	SubscribeEvents(ctx context.Context, handler func(Message)) error
+	// SubscribeEvents blocks until ctx ends, forwarding incoming envelopes.
+	SubscribeEvents(ctx context.Context, handler func(Envelope)) error
 	// StartDaemon starts the signal-cli daemon subprocess (no-op if disabled
 	// or no account configured). StopDaemon terminates it.
 	// DaemonState reports the daemon lifecycle: state ("up", "starting",
@@ -105,7 +105,7 @@ func (c *ClientImpl) Verify(ctx context.Context, pin string) error {
 	return c.reg.Verify(ctx, pin)
 }
 func (c *ClientImpl) RegisteredNumber() string { return c.reg.RegisteredNumber() }
-func (c *ClientImpl) SubscribeEvents(ctx context.Context, handler func(Message)) error {
+func (c *ClientImpl) SubscribeEvents(ctx context.Context, handler func(Envelope)) error {
 	return c.rpc.SubscribeEvents(ctx, handler)
 }
 

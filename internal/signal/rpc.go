@@ -129,9 +129,9 @@ func (d *DaemonClient) call(ctx context.Context, method string, params map[strin
 }
 
 // SubscribeEvents consumes the daemon's /api/v1/events SSE stream and
-// forwards each incoming text message to handler. It reconnects (with a
+// forwards each typed envelope to handler. It reconnects (with a
 // Last-Event-ID, so the daemon replays missed events) until ctx ends.
-func (d *DaemonClient) SubscribeEvents(ctx context.Context, handler func(Message)) error {
+func (d *DaemonClient) SubscribeEvents(ctx context.Context, handler func(Envelope)) error {
 	// Start with "0" so the first connection replays everything the
 	// daemon kept (an unknown id replays all kept events); every
 	// connection sends a Last-Event-ID so gaps are replayed.
@@ -156,7 +156,7 @@ func (d *DaemonClient) SubscribeEvents(ctx context.Context, handler func(Message
 }
 
 // streamEvents reads one SSE connection until it closes or ctx ends.
-func (d *DaemonClient) streamEvents(ctx context.Context, lastEventID string, handler func(Message), seenID *string) error {
+func (d *DaemonClient) streamEvents(ctx context.Context, lastEventID string, handler func(Envelope), seenID *string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL+"/api/v1/events", nil)
 	if err != nil {
 		return err
@@ -197,8 +197,8 @@ func (d *DaemonClient) streamEvents(ctx context.Context, lastEventID string, han
 		if len(dataLines) == 0 {
 			return
 		}
-		if msg, ok := parseSSEData(dataLines); ok {
-			handler(msg)
+		if env, ok := parseEnvelope(dataLines); ok {
+			handler(env)
 		}
 		dataLines = nil
 	}
@@ -237,56 +237,3 @@ func (d *DaemonClient) streamEvents(ctx context.Context, lastEventID string, han
 	}
 }
 
-// parseSSEData decodes one daemon event. The daemon writes
-// {"account":..., "envelope":{...}} (JsonReceiveMessageHandler), with
-// the text in envelope.dataMessage.message. Only data messages with a
-// body are forwarded; sync/receipt/typing envelopes are ignored.
-// A JSON-RPC notification wrapper (method/params) is also accepted.
-func parseSSEData(lines []string) (Message, bool) {
-	joined := strings.Join(lines, "\n")
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(joined), &raw); err != nil {
-		return Message{}, false
-	}
-	var envelopeRaw json.RawMessage
-	if v, ok := raw["envelope"]; ok {
-		envelopeRaw = v
-	} else if params, ok := raw["params"]; ok {
-		var p map[string]json.RawMessage
-		if err := json.Unmarshal(params, &p); err == nil {
-			envelopeRaw = p["envelope"]
-		}
-	}
-	if len(envelopeRaw) == 0 {
-		return Message{}, false
-	}
-	var env struct {
-		Source       string `json:"source"`
-		SourceNumber string `json:"sourceNumber"`
-		Timestamp    int64  `json:"timestamp"`
-		DataMessage  *struct {
-			Timestamp int64  `json:"timestamp"`
-			Message   string `json:"message"`
-		} `json:"dataMessage"`
-	}
-	if err := json.Unmarshal(envelopeRaw, &env); err != nil || env.DataMessage == nil || env.DataMessage.Message == "" {
-		return Message{}, false
-	}
-	sender := env.SourceNumber
-	if sender == "" {
-		sender = env.Source
-	}
-	if sender == "" {
-		return Message{}, false
-	}
-	ts := env.Timestamp
-	if ts == 0 {
-		ts = env.DataMessage.Timestamp
-	}
-	return Message{
-		Sender:    sender,
-		Text:      env.DataMessage.Message,
-		Timestamp: ts,
-		Direction: "incoming",
-	}, true
-}

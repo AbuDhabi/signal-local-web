@@ -77,8 +77,25 @@ func (s *Server) startEvents() {
 	}
 	s.eventsOnce.Do(func() {
 		go func() {
-			if err := s.client.SubscribeEvents(s.runCtx, func(m signal.Message) {
-				if s.store.Add([]signal.Message{m}) > 0 {
+			if err := s.client.SubscribeEvents(s.runCtx, func(env signal.Envelope) {
+				// Temporary bridge until 2.2: only plain incoming
+				// data messages become legacy messages; the typed
+				// envelope is applied properly in 2.4.
+				if env.DataMessage == nil || env.DataMessage.Message == "" {
+					return
+				}
+				sender := env.SourceNumber
+				if sender == "" {
+					sender = env.Source
+				}
+				if sender == "" {
+					return
+				}
+				ts := env.Timestamp
+				if ts == 0 {
+					ts = env.DataMessage.Timestamp
+				}
+				if s.store.Add([]signal.Message{{Sender: sender, Text: env.DataMessage.Message, Timestamp: ts, Direction: "incoming"}}) > 0 {
 					s.broadcast("message")
 				}
 			}); err != nil && s.runCtx.Err() == nil {
