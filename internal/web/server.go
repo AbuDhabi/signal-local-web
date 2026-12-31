@@ -7,7 +7,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -78,24 +77,31 @@ func (s *Server) startEvents() {
 	s.eventsOnce.Do(func() {
 		go func() {
 			if err := s.client.SubscribeEvents(s.runCtx, func(env signal.Envelope) {
-				// Temporary bridge until 2.2: only plain incoming
-				// data messages become legacy messages; the typed
+				// Temporary bridge until 2.4: only plain incoming
+				// data messages become messages; the typed
 				// envelope is applied properly in 2.4.
 				if env.DataMessage == nil || env.DataMessage.Message == "" {
 					return
 				}
-				sender := env.SourceNumber
-				if sender == "" {
-					sender = env.Source
+				author := env.SourceUUID
+				if author == "" {
+					author = env.SourceNumber
 				}
-				if sender == "" {
+				if author == "" {
+					author = env.Source
+				}
+				if author == "" {
 					return
 				}
 				ts := env.Timestamp
 				if ts == 0 {
 					ts = env.DataMessage.Timestamp
 				}
-				if s.store.Add([]signal.Message{{Sender: sender, Text: env.DataMessage.Message, Timestamp: ts, Direction: "incoming"}}) > 0 {
+				if s.store.Add([]signal.Message{{
+					ChatID: signal.ChatIDForEnvelope(env), Author: author,
+					Text: env.DataMessage.Message, Timestamp: ts,
+					Direction: "incoming", Status: "received",
+				}}) > 0 {
 					s.broadcast("message")
 				}
 			}); err != nil && s.runCtx.Err() == nil {
@@ -360,16 +366,12 @@ func (s *Server) handleConversations(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
-	peer := r.URL.Query().Get("recipient")
-	if peer == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "recipient query parameter required"})
+	chatID := r.URL.Query().Get("chat_id")
+	if chatID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id query parameter required"})
 		return
 	}
-	if !regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`).MatchString(peer) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid recipient"})
-		return
-	}
-	writeJSON(w, http.StatusOK, s.store.MessagesFor(peer))
+	writeJSON(w, http.StatusOK, s.store.MessagesFor(chatID))
 }
 
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
@@ -378,29 +380,37 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Recipient string `json:"recipient"`
-		Text      string `json:"text"`
+		ChatID string `json:"chat_id"`
+		Text   string `json:"text"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if req.ChatID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id is required"})
 		return
 	}
 	if req.Text == "" || len(req.Text) > 4096 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "text must be 1-4096 characters"})
 		return
 	}
-	if err := s.client.Send(r.Context(), req.Recipient, req.Text); err != nil {
+	if err := s.client.SendChat(r.Context(), req.ChatID, req.Text, 0); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
 	// Record locally so the UI shows the outgoing message immediately,
 	// without waiting for an incoming event.
+	author, _ := s.client.OwnUUID(r.Context())
+	if author == "" {
+		author = s.cfg.Account
+	}
 	s.store.Add([]signal.Message{{
-		Sender:    s.cfg.Account,
-		Recipient: req.Recipient,
+		ChatID:    req.ChatID,
+		Author:    author,
 		Text:      req.Text,
 		Timestamp: time.Now().UnixMilli(),
-		Direction: "outgoing",
+		Direction: "outgoing", Status: "sent",
 	}})
 	s.broadcast("message")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})

@@ -52,8 +52,8 @@ func TestDaemonSendAndDevices(t *testing.T) {
 	if !d.Available() {
 		t.Fatal("daemon should answer /api/v1/check")
 	}
-	if err := d.Send(context.Background(), "+12025550102", "hi"); err != nil {
-		t.Fatalf("Send: %v", err)
+	if err := d.SendChat(context.Background(), "22222222-2222-2222-2222-222222222222", "", "hi", 0); err != nil {
+		t.Fatalf("SendChat: %v", err)
 	}
 	devs, err := d.Devices(context.Background())
 	if err != nil {
@@ -61,6 +61,44 @@ func TestDaemonSendAndDevices(t *testing.T) {
 	}
 	if len(devs) != 1 || devs[0].ID != 1 || devs[0].Name != "cli" {
 		t.Fatalf("unexpected devices: %+v", devs)
+	}
+}
+
+// TestSendChatAddressing checks the RPC params for each chat kind:
+// recipient (UUID/number), groupId, noteToSelf, plus the chosen
+// timestamp when given.
+func TestSendChatAddressing(t *testing.T) {
+	var lastParams string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/rpc", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Params json.RawMessage `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		lastParams = string(req.Params)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{},"id":"signal-local-web"}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	d := NewDaemonClient(strings.TrimPrefix(srv.URL, "http://"), 5*time.Second)
+	own := "11111111-1111-1111-1111-111111111111"
+	for _, tc := range []struct {
+		chat, want string
+	}{
+		{"22222222-2222-2222-2222-222222222222", `"recipient":["22222222-2222-2222-2222-222222222222"]`},
+		{"group:a/b+c", `"groupId":"a/b+c"`},
+		{own, `"noteToSelf":true`},
+	} {
+		if err := d.SendChat(context.Background(), tc.chat, own, "hi", 123); err != nil {
+			t.Fatalf("SendChat %s: %v", tc.chat, err)
+		}
+		if !strings.Contains(lastParams, tc.want) || !strings.Contains(lastParams, `"timestamp":123`) {
+			t.Fatalf("chat %s: params %s missing %s / timestamp", tc.chat, lastParams, tc.want)
+		}
 	}
 }
 

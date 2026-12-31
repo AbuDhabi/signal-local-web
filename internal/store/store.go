@@ -45,15 +45,19 @@ func New(path string) (*Store, error) {
 	return s, nil
 }
 
-// Add appends messages, deduplicating by ID when present. It returns
-// the number of newly added messages.
+// Add appends messages, deduplicating by ID (author:timestamp
+// when absent). It returns the number of newly added messages.
 func (s *Store) Add(msgs []signal.Message) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	added := 0
 	for _, m := range msgs {
 		if m.ID == "" {
-			m.ID = fmt.Sprintf("%s|%d|%s", m.Sender, m.Timestamp, m.Text)
+			if m.Author != "" {
+				m.ID = signal.MessageID(m.Author, m.Timestamp)
+			} else {
+				m.ID = fmt.Sprintf("%s:%d", m.ChatID, m.Timestamp)
+			}
 		}
 		if _, dup := s.byID[m.ID]; dup {
 			continue
@@ -80,14 +84,14 @@ func (s *Store) persistLocked() error {
 	return os.Rename(tmp, s.path)
 }
 
-// MessagesFor returns messages involving peer (as sender or recipient),
-// sorted by timestamp ascending.
-func (s *Store) MessagesFor(peer string) []signal.Message {
+// MessagesFor returns the messages in a chat, sorted by timestamp
+// ascending.
+func (s *Store) MessagesFor(chatID string) []signal.Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]signal.Message, 0)
 	for _, m := range s.messages {
-		if m.Sender == peer || m.Recipient == peer {
+		if m.ChatID == chatID {
 			out = append(out, m)
 		}
 	}
@@ -95,21 +99,20 @@ func (s *Store) MessagesFor(peer string) []signal.Message {
 	return out
 }
 
-// Conversations derives one entry per peer from stored messages,
+// Conversations derives one entry per chat from stored messages,
 // most recent activity first.
 func (s *Store) Conversations() []signal.Conversation {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	byPeer := map[string]*signal.Conversation{}
+	byChat := map[string]*signal.Conversation{}
 	for _, m := range s.messages {
-		peer := m.Sender
-		if m.Direction == "outgoing" {
-			peer = m.Recipient
+		if m.ChatID == "" {
+			continue
 		}
-		c, ok := byPeer[peer]
+		c, ok := byChat[m.ChatID]
 		if !ok {
-			c = &signal.Conversation{Peer: peer}
-			byPeer[peer] = c
+			c = &signal.Conversation{ChatID: m.ChatID}
+			byChat[m.ChatID] = c
 		}
 		c.Count++
 		if m.Timestamp >= c.LastAt {
@@ -117,8 +120,8 @@ func (s *Store) Conversations() []signal.Conversation {
 			c.LastText = m.Text
 		}
 	}
-	out := make([]signal.Conversation, 0, len(byPeer))
-	for _, c := range byPeer {
+	out := make([]signal.Conversation, 0, len(byChat))
+	for _, c := range byChat {
 		out = append(out, *c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].LastAt > out[j].LastAt })

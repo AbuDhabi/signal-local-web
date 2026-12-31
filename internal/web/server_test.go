@@ -21,9 +21,12 @@ type fakeClient struct {
 }
 
 func (f *fakeClient) Available() bool { return true }
-func (f *fakeClient) Send(_ context.Context, recipient, text string) error {
-	f.sent = append(f.sent, signal.Message{Recipient: recipient, Text: text})
+func (f *fakeClient) SendChat(_ context.Context, chatID, text string, _ int64) error {
+	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: text})
 	return nil
+}
+func (f *fakeClient) OwnUUID(_ context.Context) (string, error) {
+	return "11111111-1111-1111-1111-111111111111", nil
 }
 func (f *fakeClient) Register(_ context.Context, number, _ string) error {
 	f.registered = number
@@ -68,7 +71,7 @@ func TestHealthAndSend(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(`{"recipient":"+12025550102","text":"hi"}`))
+	req = httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(`{"chat_id":"22222222-2222-2222-2222-222222222222","text":"hi"}`))
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Host = "127.0.0.1:8080"
 	req.Header.Set("Content-Type", "application/json")
@@ -78,7 +81,7 @@ func TestHealthAndSend(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/messages?recipient=%2B12025550102", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/messages?chat_id=22222222-2222-2222-2222-222222222222", nil)
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Host = "127.0.0.1:8080"
 	h.ServeHTTP(rec, req)
@@ -86,7 +89,7 @@ func TestHealthAndSend(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&msgs); err != nil {
 		t.Fatalf("decode messages: %v", err)
 	}
-	if len(msgs) != 1 || msgs[0].Text != "hi" {
+	if len(msgs) != 1 || msgs[0].Text != "hi" || msgs[0].ChatID != "22222222-2222-2222-2222-222222222222" {
 		t.Fatalf("expected sent message recorded, got %+v", msgs)
 	}
 }
@@ -155,21 +158,21 @@ func TestRejectsCrossSiteAPI(t *testing.T) {
 	valid := map[string]string{"Content-Type": "application/json"}
 	// Foreign Origin must be rejected.
 	foreign := map[string]string{"Content-Type": "application/json", "Origin": "https://evil.example"}
-	if code := post(foreign, `{"recipient":"+12025550102","text":"hi"}`); code != http.StatusForbidden {
+	if code := post(foreign, `{"chat_id":"22222222-2222-2222-2222-222222222222","text":"hi"}`); code != http.StatusForbidden {
 		t.Fatalf("foreign Origin: expected 403, got %d", code)
 	}
 	// Cross-site fetch must be rejected.
 	cross := map[string]string{"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"}
-	if code := post(cross, `{"recipient":"+12025550102","text":"hi"}`); code != http.StatusForbidden {
+	if code := post(cross, `{"chat_id":"22222222-2222-2222-2222-222222222222","text":"hi"}`); code != http.StatusForbidden {
 		t.Fatalf("cross-site Sec-Fetch-Site: expected 403, got %d", code)
 	}
 	// Same-origin / none fetches still work.
 	same := map[string]string{"Content-Type": "application/json", "Origin": "http://127.0.0.1:8080", "Sec-Fetch-Site": "same-origin"}
-	if code := post(same, `{"recipient":"+12025550102","text":"hi"}`); code != http.StatusOK {
+	if code := post(same, `{"chat_id":"22222222-2222-2222-2222-222222222222","text":"hi"}`); code != http.StatusOK {
 		t.Fatalf("same-origin: expected 200, got %d", code)
 	}
 	// JSON POSTs require application/json and a bounded body.
-	if code := post(map[string]string{}, `{"recipient":"+12025550102","text":"hi"}`); code != http.StatusBadRequest {
+	if code := post(map[string]string{}, `{"chat_id":"22222222-2222-2222-2222-222222222222","text":"hi"}`); code != http.StatusBadRequest {
 		t.Fatalf("missing Content-Type: expected 400, got %d", code)
 	}
 	if code := post(valid, strings.Repeat("x", 70<<10)); code != http.StatusBadRequest {

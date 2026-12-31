@@ -18,7 +18,11 @@ import (
 // send/devices/events, CLI subprocess for register/verify.
 type Client interface {
 	Available() bool
-	Send(ctx context.Context, recipient, text string) error
+	// SendChat sends text to a chat id (UUID, "group:<id>", or
+	// own UUID for Note to Self) with a chosen timestamp.
+	SendChat(ctx context.Context, chatID, text string, timestamp int64) error
+	// OwnUUID resolves the local account's UUID via getUserStatus.
+	OwnUUID(ctx context.Context) (string, error)
 	Devices(ctx context.Context) ([]Device, error)
 	Register(ctx context.Context, number, captcha string) error
 	Verify(ctx context.Context, pin string) error
@@ -69,6 +73,9 @@ type ClientImpl struct {
 	daemonState  string
 	daemonDetail string
 
+	ownMu        sync.Mutex
+	ownUUID      string
+
 	linkMu       sync.Mutex
 	linkCmd      *exec.Cmd
 	linkStatus   LinkStatus
@@ -92,8 +99,31 @@ func NewClient(command []string, account, dataDir, rpcAddr string, startDaemon b
 }
 
 func (c *ClientImpl) Available() bool { return c.rpc.Available() }
-func (c *ClientImpl) Send(ctx context.Context, recipient, text string) error {
-	return c.rpc.Send(ctx, recipient, text)
+func (c *ClientImpl) SendChat(ctx context.Context, chatID, text string, timestamp int64) error {
+	ownUUID, _ := c.OwnUUID(ctx)
+	return c.rpc.SendChat(ctx, chatID, ownUUID, text, timestamp)
+}
+func (c *ClientImpl) OwnUUID(ctx context.Context) (string, error) {
+	c.ownMu.Lock()
+	cached := c.ownUUID
+	c.ownMu.Unlock()
+	if cached != "" {
+		return cached, nil
+	}
+	if c.account == "" {
+		return "", fmt.Errorf("no account configured")
+	}
+	st, err := c.rpc.GetUserStatus(ctx, c.account)
+	if err != nil {
+		return "", err
+	}
+	if st.UUID == "" {
+		return "", fmt.Errorf("no UUID for account %q", c.account)
+	}
+	c.ownMu.Lock()
+	c.ownUUID = st.UUID
+	c.ownMu.Unlock()
+	return st.UUID, nil
 }
 func (c *ClientImpl) Devices(ctx context.Context) ([]Device, error) {
 	return c.rpc.Devices(ctx)

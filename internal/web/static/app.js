@@ -1,7 +1,7 @@
 "use strict";
 
 const TOKEN = window.__SIGNAL_TOKEN || ""; // set by operator if web_token is set in settings.json; empty otherwise
-let selectedPeer = null;
+let selectedChat = null;
 
 function api(path, opts) {
   const headers = { "Content-Type": "application/json" };
@@ -47,31 +47,31 @@ async function loadConversations() {
   try { convs = await (await api("/api/conversations")).json(); } catch (e) { return; }
   for (const c of convs) {
     const li = document.createElement("li");
-    li.className = c.peer === selectedPeer ? "selected" : "";
+    li.className = c.chat_id === selectedChat ? "selected" : "";
     const title = document.createElement("strong");
-    title.textContent = c.peer;
+    title.textContent = c.name || c.chat_id;
     const meta = document.createElement("span");
     meta.className = "meta";
     meta.textContent = c.last_text ? " — " + c.last_text : "";
     li.append(title, meta);
-    li.addEventListener("click", () => selectPeer(c.peer));
+    li.addEventListener("click", () => selectChat(c.chat_id));
     list.appendChild(li);
   }
 }
 
-function selectPeer(peer) {
-  selectedPeer = peer;
-  el("peer-heading").textContent = peer;
+function selectChat(chatID) {
+  selectedChat = chatID;
+  el("peer-heading").textContent = chatID;
   loadConversations();
   loadMessages();
 }
 
 async function loadMessages() {
-  if (!selectedPeer) return;
+  if (!selectedChat) return;
   const list = el("messages");
   list.innerHTML = "";
   let msgs = [];
-  try { msgs = await (await api("/api/messages?recipient=" + encodeURIComponent(selectedPeer))).json(); } catch (e) { return; }
+  try { msgs = await (await api("/api/messages?chat_id=" + encodeURIComponent(selectedChat))).json(); } catch (e) { return; }
   for (const m of msgs) {
     const li = document.createElement("li");
     li.className = m.direction === "outgoing" ? "outgoing" : "incoming";
@@ -105,7 +105,7 @@ async function pollLinkStatus() {
     try {
       const st = await (await api("/api/link/status")).json();
       if (st.state === "linked") {
-        setResult("link-status", "Linked as " + st.account + " — set \"account\" in ~/.signal/settings.json and restart the server.", true);
+        setResult("link-status", "Linked as " + st.account + " — the chat list should appear automatically.", true);
         return;
       }
       if (st.state !== "linking") {
@@ -144,14 +144,14 @@ el("verify-form").addEventListener("submit", async (e) => {
 });
 el("new-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  const peer = el("new-peer").value.trim();
-  if (/^\+[1-9]\d{7,14}$/.test(peer)) selectPeer(peer);
-  else setResult("send-result", "Enter a valid E.164 number", false);
+  const chatID = el("new-peer").value.trim();
+  if (/^\+[1-9]\d{7,14}$/.test(chatID) || chatID.startsWith("group:")) selectChat(chatID);
+  else setResult("send-result", "Enter a valid E.164 number or group chat id", false);
 });
 el("send-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (!selectedPeer) { setResult("send-result", "Select a conversation first", false); return; }
-  const ok = await submitJSON("send-form", "send-result", "/api/send", { recipient: selectedPeer, text: el("send-text").value.trim() });
+  if (!selectedChat) { setResult("send-result", "Select a conversation first", false); return; }
+  const ok = await submitJSON("send-form", "send-result", "/api/send", { chat_id: selectedChat, text: el("send-text").value.trim() });
   if (ok) { el("send-text").value = ""; loadMessages(); loadConversations(); }
 });
 

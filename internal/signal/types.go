@@ -1,21 +1,52 @@
 package signal
 
-// Message is a normalized view of a Signal message, regardless of whether
-// it came from the daemon's /api/v1/events feed (incoming) or from a
-// local send. Timestamp is milliseconds since epoch.
+import "fmt"
+
+// Chat and message identity (roadmap 2.2):
+//   - Chat id: the other person's UUID, or "group:<base64 group id>".
+//     Your own UUID is "Note to Self".
+//   - Message id: "<author uuid>:<timestamp>".
+// Group ids contain '/' and '+', so chat ids go in query
+// parameters or JSON, never in the URL path.
+
+// Message is a stored message in one chat. Author is a UUID when
+// known, falling back to the phone number. Status is "received"
+// for incoming messages and "sending"/"sent"/"delivered"/"read"/
+// "failed" for outgoing ones (never goes backwards).
 type Message struct {
-	ID        string `json:"id,omitempty"`
-	Sender    string `json:"sender"`
-	Recipient string `json:"recipient"`
-	Text      string `json:"text"`
-	Timestamp int64  `json:"timestamp"`
+	ID             string `json:"id"`
+	ChatID        string `json:"chat_id"`
+	Author        string `json:"author"`
+	Text          string `json:"text"`
+	Timestamp     int64  `json:"timestamp"`
 	// Direction is "incoming" or "outgoing".
-	Direction string `json:"direction"`
+	Direction     string `json:"direction"`
+	Status        string `json:"status,omitempty"`
+	Quote         *Quote `json:"quote,omitempty"`
+	Attachments   []Attachment `json:"attachments,omitempty"`
+	Reactions     []ReactionEntry `json:"reactions,omitempty"`
+	// EditTimestamps lists every edit version's timestamp (the
+	// message's original timestamp plus each edit's). Lookups by
+	// timestamp match the original or any edit timestamp.
+	EditTimestamps []int64 `json:"edit_timestamps,omitempty"`
+	Deleted       bool    `json:"deleted,omitempty"`
+	ExpiresInSeconds int `json:"expires_in_seconds,omitempty"`
+	ViewOnce      bool    `json:"view_once,omitempty"`
 }
 
-// Conversation summarizes one peer (one other party).
+// ReactionEntry is one active reaction on a stored message.
+type ReactionEntry struct {
+	Author string `json:"author"`
+	Emoji  string `json:"emoji"`
+}
+
+// Conversation summarizes one chat, most recent activity first.
+// Name and Type are enriched by the web layer from contacts/groups
+// (roadmap 2.5); the store derives the rest from messages.
 type Conversation struct {
-	Peer     string `json:"peer"`
+	ChatID   string `json:"chat_id"`
+	Name     string `json:"name,omitempty"`
+	Type     string `json:"type,omitempty"` // "direct", "group" or "self"
 	LastText string `json:"last_text,omitempty"`
 	LastAt   int64  `json:"last_at"`
 	Count    int    `json:"count"`
@@ -29,4 +60,53 @@ type Device struct {
 	Name     string `json:"name,omitempty"`
 	Created  int64  `json:"createdTimestamp,omitempty"`
 	LastSeen int64  `json:"lastSeenTimestamp,omitempty"`
+}
+
+// UserStatus is the daemon's `getUserStatus` result.
+type UserStatus struct {
+	UUID         string `json:"uuid"`
+	IsRegistered bool   `json:"isRegistered"`
+}
+
+// MessageID identifies a message by its author's UUID and timestamp.
+func MessageID(author string, timestamp int64) string {
+	return fmt.Sprintf("%s:%d", author, timestamp)
+}
+
+// GroupChatID returns the chat id for a group.
+func GroupChatID(groupID string) string {
+	return "group:" + groupID
+}
+
+// IsGroupChat reports whether a chat id names a group.
+func IsGroupChat(chatID string) bool {
+	return len(chatID) > len("group:") && chatID[:len("group:")] == "group:"
+}
+
+// ChatIDFor returns the chat id for a message: a group when the
+// message carries a group id, otherwise the author's identity
+// (UUID, falling back to the phone number).
+func ChatIDFor(author, groupID string) string {
+	if groupID != "" {
+		return GroupChatID(groupID)
+	}
+	return author
+}
+
+// ChatIDForEnvelope returns the chat id for an incoming envelope:
+// a group when the data message has group info, otherwise the
+// envelope's source UUID (falling back to its number, then its
+// legacy source).
+func ChatIDForEnvelope(env Envelope) string {
+	author := env.SourceUUID
+	if author == "" {
+		author = env.SourceNumber
+	}
+	if author == "" {
+		author = env.Source
+	}
+	if env.DataMessage != nil && env.DataMessage.GroupInfo != nil {
+		return ChatIDFor(author, env.DataMessage.GroupInfo.GroupID)
+	}
+	return author
 }

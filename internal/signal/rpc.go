@@ -52,20 +52,51 @@ func (d *DaemonClient) Available() bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// Send sends a text message via the JSON-RPC `send` method.
-// Params use camelCase CLI names: recipient (array), message.
-func (d *DaemonClient) Send(ctx context.Context, recipient, text string) error {
-	if !validRecipient(recipient) {
-		return fmt.Errorf("invalid recipient %q", recipient)
+// SendChat sends a text message to a chat (roadmap 2.2/2.6):
+// a group chat id ("group:<id>") uses groupId, a chat equal to
+// ownUUID uses noteToSelf, and any other chat id (UUID or
+// phone number) uses recipient. An optional chosen timestamp is
+// passed through (must be strictly in the past and unique).
+func (d *DaemonClient) SendChat(ctx context.Context, chatID, ownUUID, text string, timestamp int64) error {
+	if chatID == "" {
+		return fmt.Errorf("chat id must not be empty")
 	}
 	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("message text must not be empty")
 	}
-	_, err := d.call(ctx, "send", map[string]any{
-		"recipient": []string{recipient},
-		"message":   text,
-	})
+	params := map[string]any{"message": text}
+	switch {
+	case IsGroupChat(chatID):
+		params["groupId"] = strings.TrimPrefix(chatID, "group:")
+	case ownUUID != "" && chatID == ownUUID:
+		params["noteToSelf"] = true
+	default:
+		params["recipient"] = []string{chatID}
+	}
+	if timestamp != 0 {
+		params["timestamp"] = timestamp
+	}
+	_, err := d.call(ctx, "send", params)
 	return err
+}
+
+// GetUserStatus looks up a phone number's UUID and registration
+// state via the daemon's `getUserStatus`.
+func (d *DaemonClient) GetUserStatus(ctx context.Context, number string) (UserStatus, error) {
+	if !validRecipient(number) {
+		return UserStatus{}, fmt.Errorf("invalid number %q", number)
+	}
+	raw, err := d.call(ctx, "getUserStatus", map[string]any{
+		"recipient": []string{number},
+	})
+	if err != nil {
+		return UserStatus{}, err
+	}
+	var st UserStatus
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return UserStatus{}, fmt.Errorf("unparseable getUserStatus result: %w", err)
+	}
+	return st, nil
 }
 
 // Devices returns the daemon's `listDevices` result.
