@@ -10,7 +10,7 @@ async function markReadIfFocused() {
   } catch (e) { /* read marking is best-effort */ }
 }
 import { bindChatList, bindFilter, loadConversations } from "./chatlist.js";
-import { bindMessagesScroll, loadMessages } from "./messages.js";
+import { bindMessagesScroll, loadMessages, showTyping, hideTyping } from "./messages.js";
 import { bindComposer, loadDraft } from "./composer.js";
 import { bindSetup, loadStatus } from "./setup.js";
 import { bindNewChat } from "./newchat.js";
@@ -41,7 +41,13 @@ try {
   events.addEventListener("open", refreshAll);
   events.addEventListener("message", async (e) => {
     let chatID = "";
-    try { chatID = JSON.parse(e.data).chat_id || ""; } catch (err) { /* legacy ping */ }
+    try {
+      const ev = JSON.parse(e.data);
+      chatID = ev.chat_id || "";
+      if (ev.typing_action === "STARTED") showTyping(chatID, ev.typing_author || "");
+      else if (ev.typing_action === "STOPPED") hideTyping();
+      if (ev.typing_action) return; // typing only updates the indicator
+    } catch (err) { /* legacy ping */ }
     if (chatID && chatID !== state.selectedChat) {
       await loadConversations();
       return;

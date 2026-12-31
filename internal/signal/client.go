@@ -29,6 +29,8 @@ type Client interface {
 	SendSyncRequest(ctx context.Context) error
 	// SendReceipt sends a read receipt for one author's messages.
 	SendReceipt(ctx context.Context, recipient string, timestamps []int64, typ string) error
+	// SendTyping sends a typing indicator (stop=true ends it).
+	SendTyping(ctx context.Context, chatID string, stop bool) error
 	Devices(ctx context.Context) ([]Device, error)
 	Register(ctx context.Context, number, captcha string) error
 	Verify(ctx context.Context, pin string) error
@@ -145,6 +147,9 @@ func (c *ClientImpl) SendSyncRequest(ctx context.Context) error {
 }
 func (c *ClientImpl) SendReceipt(ctx context.Context, recipient string, timestamps []int64, typ string) error {
 	return c.rpc.SendReceipt(ctx, recipient, timestamps, typ)
+}
+func (c *ClientImpl) SendTyping(ctx context.Context, chatID string, stop bool) error {
+	return c.rpc.SendTyping(ctx, chatID, stop)
 }
 func (c *ClientImpl) Devices(ctx context.Context) ([]Device, error) {
 	return c.rpc.Devices(ctx)

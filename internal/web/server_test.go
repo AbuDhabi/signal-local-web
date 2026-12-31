@@ -57,6 +57,10 @@ func (f *fakeClient) Groups(_ context.Context) ([]signal.Group, error) {
 	return []signal.Group{{ID: "g1", Name: "Fake Group"}}, nil
 }
 func (f *fakeClient) SendSyncRequest(_ context.Context) error { return nil }
+func (f *fakeClient) SendTyping(_ context.Context, chatID string, stop bool) error {
+	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: "typing:" + fmt.Sprint(stop)})
+	return nil
+}
 func (f *fakeClient) SendReceipt(_ context.Context, recipient string, timestamps []int64, typ string) error {
 	f.receipts = append(f.receipts, fakeReceipt{Recipient: recipient, Timestamps: timestamps, Type: typ})
 	return nil

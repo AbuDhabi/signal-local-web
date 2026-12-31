@@ -3,6 +3,11 @@ import { api, el, postJSON, setResult } from "./api.js";
 import { loadConversations } from "./chatlist.js";
 import { loadMessages } from "./messages.js";
 
+function sendTyping(chatID, stop) {
+  if (!chatID) return;
+  api("/api/typing", { method: "POST", body: JSON.stringify({ chat_id: chatID, stop }) }).catch(() => {});
+}
+
 function autogrow(textarea) {
   textarea.style.height = "auto";
   textarea.style.height = Math.min(textarea.scrollHeight, 200) + "px";
@@ -36,6 +41,18 @@ export function bindComposer() {
   textarea.addEventListener("input", () => {
     autogrow(textarea);
     saveDraft(state.selectedChat, textarea.value);
+    // At most one typing start every 10s; stop when cleared.
+    const now = Date.now();
+    if (textarea.value.trim()) {
+      if (now - state.typingLastSent >= 10000) {
+        state.typingLastSent = now;
+        state.typingActive = true;
+        sendTyping(state.selectedChat, false);
+      }
+    } else if (state.typingActive) {
+      state.typingActive = false;
+      sendTyping(state.selectedChat, true);
+    }
   });
   textarea.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
@@ -52,6 +69,8 @@ export function bindComposer() {
     }
     const text = textarea.value.trim();
     if (!text) return;
+    state.typingActive = false;
+    sendTyping(state.selectedChat, true);
     try {
       await postJSON("/api/send", { chat_id: state.selectedChat, text });
       textarea.value = "";

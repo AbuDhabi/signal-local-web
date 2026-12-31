@@ -45,7 +45,31 @@ function authorName(author) {
   return state.contactNames.get(author) || author;
 }
 
+// Typing indicator (roadmap 4.3): shown only for the selected
+// chat, cleared on STOPPED, on a new message, or after 15s.
+export function showTyping(chatID, author) {
+  if (chatID !== state.selectedChat) return;
+  state.typingChat = chatID;
+  state.typingAuthor = author;
+  if (state.typingTimer) clearTimeout(state.typingTimer);
+  state.typingTimer = setTimeout(hideTyping, 15000);
+  const ind = el("typing-indicator");
+  if (ind) {
+    ind.hidden = false;
+    ind.textContent = (author ? authorName(author) + " is typing" : "Typing") + " …";
+  }
+}
+
+export function hideTyping() {
+  state.typingChat = null;
+  state.typingAuthor = "";
+  if (state.typingTimer) clearTimeout(state.typingTimer);
+  const ind = el("typing-indicator");
+  if (ind) ind.hidden = true;
+}
+
 function renderMessages() {
+  hideTyping();
   const container = el("messages-list");
   if (!container) return;
   container.innerHTML = "";

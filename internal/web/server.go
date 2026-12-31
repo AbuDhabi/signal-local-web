@@ -44,7 +44,9 @@ type Server struct {
 // broadcastEvent is one UI refresh hint: which chat changed
 // ("" = everything changed, e.g. after a reconnect).
 type broadcastEvent struct {
-	ChatID string `json:"chat_id,omitempty"`
+	ChatID       string `json:"chat_id,omitempty"`
+	TypingAuthor string `json:"typing_author,omitempty"`
+	TypingAction string `json:"typing_action,omitempty"` // "STARTED" / "STOPPED"
 }
 
 func New(cfg *config.Config, client signal.Client, st *store.Store) *Server {
@@ -73,6 +75,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/user-status", s.handleUserStatus)
 	mux.HandleFunc("/api/read", s.handleRead)
 	mux.HandleFunc("/api/retry", s.handleRetry)
+	mux.HandleFunc("/api/typing", s.handleTyping)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -107,6 +110,17 @@ func (s *Server) startEvents() {
 				result, err := s.store.ApplyEnvelope(env, ownUUID)
 				if err != nil {
 					log.Printf("apply envelope: %v", err)
+				}
+				if env.Typing != nil && env.Typing.Action != "" {
+					chatID := env.Typing.GroupID
+					if chatID != "" {
+						chatID = signal.GroupChatID(chatID)
+					} else {
+						chatID = env.SourceUUID
+					}
+					if chatID != "" {
+						s.broadcastTyping(chatID, env.SourceUUID, env.Typing.Action)
+					}
 				}
 				if result.Changed {
 					s.broadcast(result.ChatID)
@@ -218,6 +232,44 @@ func (s *Server) broadcast(chatID string) {
 		default: // drop if client is slow; next poll will retry
 		}
 	}
+}
+
+// broadcastTyping tells UI subscribers that someone is typing
+// (or stopped), without touching stored messages.
+func (s *Server) broadcastTyping(chatID, author, action string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for ch := range s.subs {
+		select {
+		case ch <- broadcastEvent{ChatID: chatID, TypingAuthor: author, TypingAction: action}:
+		default:
+		}
+	}
+}
+
+// handleTyping forwards an outgoing typing indicator to the daemon.
+func (s *Server) handleTyping(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		ChatID string `json:"chat_id"`
+		Stop   bool   `json:"stop"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if req.ChatID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id is required"})
+		return
+	}
+	if err := s.client.SendTyping(r.Context(), req.ChatID, req.Stop); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // middleware enforces loopback-only access and (when configured) a

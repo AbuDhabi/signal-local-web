@@ -134,6 +134,26 @@ func (d *DaemonClient) SendReceipt(ctx context.Context, recipient string, timest
 	return err
 }
 
+// SendTyping sends a typing indicator for a chat (roadmap 4.3):
+// stop=true ends it. Groups use groupId, direct chats use recipient;
+// Note to Self has no typing.
+func (d *DaemonClient) SendTyping(ctx context.Context, chatID string, stop bool) error {
+	if chatID == "" {
+		return fmt.Errorf("chat id must not be empty")
+	}
+	params := map[string]any{}
+	if IsGroupChat(chatID) {
+		params["groupId"] = strings.TrimPrefix(chatID, "group:")
+	} else {
+		params["recipient"] = []string{chatID}
+	}
+	if stop {
+		params["stop"] = true
+	}
+	_, err := d.call(ctx, "sendTyping", params)
+	return err
+}
+
 // GetUserStatus looks up a phone number's UUID and registration
 // state via the daemon's `getUserStatus`.
 func (d *DaemonClient) GetUserStatus(ctx context.Context, number string) (UserStatus, error) {

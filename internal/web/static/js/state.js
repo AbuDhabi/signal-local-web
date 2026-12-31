@@ -10,4 +10,9 @@ export const state = {
   atBottom: true,
   filterText: "",
   draftTimer: null,
+  typingChat: null,
+  typingAuthor: "",
+  typingTimer: null,
+  typingLastSent: 0,
+  typingActive: false,
 };
