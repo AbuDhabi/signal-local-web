@@ -20,8 +20,10 @@ type Client interface {
 	Available() bool
 	Send(ctx context.Context, recipient, text string) error
 	Devices(ctx context.Context) ([]Device, error)
-	Register(ctx context.Context, number string) error
+	Register(ctx context.Context, number, captcha string) error
 	Verify(ctx context.Context, pin string) error
+	// RegisteredNumber returns the number most recently registered, or "".
+	RegisteredNumber() string
 	// SubscribeEvents blocks until ctx ends, forwarding incoming messages.
 	SubscribeEvents(ctx context.Context, handler func(Message)) error
 	// StartDaemon starts the signal-cli daemon subprocess (no-op if disabled
@@ -96,12 +98,13 @@ func (c *ClientImpl) Send(ctx context.Context, recipient, text string) error {
 func (c *ClientImpl) Devices(ctx context.Context) ([]Device, error) {
 	return c.rpc.Devices(ctx)
 }
-func (c *ClientImpl) Register(ctx context.Context, number string) error {
-	return c.reg.Register(ctx, number)
+func (c *ClientImpl) Register(ctx context.Context, number, captcha string) error {
+	return c.reg.Register(ctx, number, captcha)
 }
 func (c *ClientImpl) Verify(ctx context.Context, pin string) error {
 	return c.reg.Verify(ctx, pin)
 }
+func (c *ClientImpl) RegisteredNumber() string { return c.reg.RegisteredNumber() }
 func (c *ClientImpl) SubscribeEvents(ctx context.Context, handler func(Message)) error {
 	return c.rpc.SubscribeEvents(ctx, handler)
 }

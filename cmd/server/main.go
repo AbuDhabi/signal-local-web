@@ -34,9 +34,9 @@ func main() {
 	defer stop()
 	defer client.StopDaemon()
 
-	// Start the daemon before serving, so /api/v1/events and RPC are
-	// ready when the UI connects. Non-fatal: register/verify and the
-	// UI still work without it.
+	// Start the daemon in the background (returns at once, so the UI
+	// loads immediately); it restarts itself if it exits. Non-fatal:
+	// register/verify and the UI still work without it.
 	_ = client.StartDaemon(ctx)
 
 	srv := web.New(cfg, client, st)

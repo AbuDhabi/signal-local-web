@@ -136,7 +136,7 @@ el("link-form").addEventListener("submit", async (e) => {
 });
 el("register-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  await submitJSON("register-form", "setup-result", "/api/register", { number: el("register-number").value.trim() });
+  await submitJSON("register-form", "setup-result", "/api/register", { number: el("register-number").value.trim(), captcha: el("register-captcha").value.trim() });
 });
 el("verify-form").addEventListener("submit", async (e) => {
   e.preventDefault();

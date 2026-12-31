@@ -27,6 +27,9 @@ type Server struct {
 
 	mu   sync.Mutex
 	subs map[chan string]struct{}
+
+	runCtx     context.Context // set by Run; used to start daemon/events after setup
+	eventsOnce sync.Once
 }
 
 func New(cfg *config.Config, client signal.Client, st *store.Store) *Server {
@@ -55,17 +58,8 @@ func (s *Server) Handler() http.Handler {
 // consumes the daemon's /api/v1/events SSE feed (replacing polling).
 // It blocks until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error {
-	if s.cfg.Account != "" {
-		go func() {
-			if err := s.client.SubscribeEvents(ctx, func(m signal.Message) {
-				if s.store.Add([]signal.Message{m}) > 0 {
-					s.broadcast("message")
-				}
-			}); err != nil && ctx.Err() == nil {
-				log.Printf("events feed stopped: %v", err)
-			}
-		}()
-	}
+	s.runCtx = ctx
+	s.startEvents()
 	srv := &http.Server{Addr: s.cfg.Addr, Handler: s.Handler()}
 	go func() {
 		<-ctx.Done()
@@ -73,6 +67,42 @@ func (s *Server) Run(ctx context.Context) error {
 	}()
 	log.Printf("signal-local-web listening on http://%s (loopback only)", s.cfg.Addr)
 	return srv.ListenAndServe()
+}
+
+// startEvents starts the daemon event feed once, if an account is
+// configured. Called at startup and again after a link/verify.
+func (s *Server) startEvents() {
+	if s.cfg.Account == "" || s.runCtx == nil {
+		return
+	}
+	s.eventsOnce.Do(func() {
+		go func() {
+			if err := s.client.SubscribeEvents(s.runCtx, func(m signal.Message) {
+				if s.store.Add([]signal.Message{m}) > 0 {
+					s.broadcast("message")
+				}
+			}); err != nil && s.runCtx.Err() == nil {
+				log.Printf("events feed stopped: %v", err)
+			}
+		}()
+	})
+}
+
+// activateAccount persists a freshly linked/verified account to
+// settings.json, adopts it in memory, and starts the daemon and
+// event feed — so setup ends in the chat list without a restart.
+func (s *Server) activateAccount(account string) {
+	if account == "" || account == s.cfg.Account {
+		return
+	}
+	if err := s.cfg.SaveAccount(account); err != nil {
+		log.Printf("warning: failed to save account %q: %v", account, err)
+	}
+	s.cfg.Account = account
+	if s.runCtx != nil {
+		_ = s.client.StartDaemon(s.runCtx)
+		s.startEvents()
+	}
 }
 
 func (s *Server) broadcast(event string) {
@@ -228,13 +258,14 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Number string `json:"number"`
+		Number  string `json:"number"`
+		Captcha string `json:"captcha,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
 		return
 	}
-	if err := s.client.Register(r.Context(), req.Number); err != nil {
+	if err := s.client.Register(r.Context(), req.Number, req.Captcha); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
@@ -257,6 +288,8 @@ func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
+	// Verify uses the just-registered number; adopt it without a restart.
+	s.activateAccount(s.client.RegisteredNumber())
 	writeJSON(w, http.StatusOK, map[string]string{"status": "verified"})
 }
 
@@ -289,7 +322,11 @@ func (s *Server) handleLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLinkStatus(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.client.LinkStatus())
+	st := s.client.LinkStatus()
+	if st.State == "linked" && st.Account != "" {
+		s.activateAccount(st.Account)
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {

@@ -48,8 +48,8 @@ make build
 
 On first run the server creates `~/.signal/settings.json` with defaults
 (if `~/.signal` or the file does not exist). Set `"account"` in that
-file to your E.164 number (e.g. `"+12025550101"`) and restart before
-sending/receiving.
+file to your E.164 number (e.g. `"+12025550101"`) — or link/verify
+below, which saves it for you.
 
 Setup (first run):
 
@@ -62,9 +62,10 @@ Setup (first run):
   verification PIN. The server calls `signal-cli -a <number> register`
   and `signal-cli -a <account> verify <pin>`.
 
-Then set `"account"` in `~/.signal/settings.json` to the linked /
-registered number and restart. The daemon then starts and the UI can
-send/receive.
+When linking (or verifying) succeeds, the server saves `"account"`
+to `~/.signal/settings.json` itself and starts the daemon and event
+feed — no restart needed. Register accepts an optional captcha token
+if Signal demands one.
 
 See [docs/signal-cli.md](docs/signal-cli.md) for the exact commands the
 server invokes and troubleshooting.

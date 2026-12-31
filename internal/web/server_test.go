@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,7 +16,8 @@ import (
 )
 
 type fakeClient struct {
-	sent []signal.Message
+	sent       []signal.Message
+	registered string
 }
 
 func (f *fakeClient) Available() bool { return true }
@@ -22,8 +25,12 @@ func (f *fakeClient) Send(_ context.Context, recipient, text string) error {
 	f.sent = append(f.sent, signal.Message{Recipient: recipient, Text: text})
 	return nil
 }
-func (f *fakeClient) Register(_ context.Context, _ string) error         { return nil }
+func (f *fakeClient) Register(_ context.Context, number, _ string) error {
+	f.registered = number
+	return nil
+}
 func (f *fakeClient) Verify(_ context.Context, _ string) error           { return nil }
+func (f *fakeClient) RegisteredNumber() string                           { return f.registered }
 func (f *fakeClient) Devices(_ context.Context) ([]signal.Device, error) { return nil, nil }
 func (f *fakeClient) SubscribeEvents(ctx context.Context, _ func(signal.Message)) error {
 	<-ctx.Done()
@@ -107,6 +114,28 @@ func TestLinkEndpoints(t *testing.T) {
 	}
 	if err := json.NewDecoder(rec.Body).Decode(&st); err != nil || st.State != "linked" || st.Account != "+12025550101" {
 		t.Fatalf("link status: %d %v", rec.Code, st)
+	}
+}
+
+func TestLinkStatusActivatesAccount(t *testing.T) {
+	settingsPath := filepath.Join(t.TempDir(), ".signal", "settings.json")
+	cfg := &config.Config{Addr: "127.0.0.1:8080", CLICommand: []string{"flatpak", "run", "org.asamk.SignalCli"}, Account: "", SettingsPath: settingsPath, RPCAddr: "127.0.0.1:7584"}
+	st, err := store.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(cfg, &fakeClient{}, st).Handler()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/link/status", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	h.ServeHTTP(rec, req)
+	if cfg.Account != "+12025550101" {
+		t.Fatalf("linked account should be adopted, got %q", cfg.Account)
+	}
+	data, err := os.ReadFile(settingsPath)
+	if err != nil || !strings.Contains(string(data), `"+12025550101"`) {
+		t.Fatalf("account should be saved to settings, got %v %s", err, data)
 	}
 }
 

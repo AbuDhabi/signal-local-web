@@ -126,6 +126,33 @@ func LoadFrom(path string) (*Config, error) {
 	return cfg, nil
 }
 
+// SaveAccount writes account into the settings file, preserving any
+// other explicitly set values already present. Used after a link or
+// verify so the daemon can start without editing the file by hand.
+// The caller should also set cfg.Account in memory.
+func (c *Config) SaveAccount(account string) error {
+	if c.SettingsPath == "" {
+		return fmt.Errorf("no settings path")
+	}
+	if account == "" || !phoneRe.MatchString(account) {
+		return fmt.Errorf("account %q is not a valid E.164 number", account)
+	}
+	settings := DefaultSettings()
+	if data, err := os.ReadFile(c.SettingsPath); err == nil && len(data) > 0 {
+		var loaded Settings
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&loaded); err != nil {
+			return fmt.Errorf("parse %s: %w", c.SettingsPath, err)
+		}
+		settings = mergeSettings(settings, loaded)
+	} else if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("read %s: %w", c.SettingsPath, err)
+	}
+	settings.Account = strPtr(account)
+	return writeSettings(c.SettingsPath, settings)
+}
+
 // mergeSettings overlays every explicitly set field of over onto base.
 func mergeSettings(base, over Settings) Settings {
 	if over.WebAddr != nil {

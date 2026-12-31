@@ -124,6 +124,28 @@ func TestLoadRejectsInvalidJSON(t *testing.T) {
 	}
 }
 
+func TestSaveAccountPreservesOtherSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".signal", "settings.json")
+	writeSettingsFile(t, path, `{"web_addr": "127.0.0.1:8081", "start_daemon": false}`)
+	c, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if err := c.SaveAccount("+12025550101"); err != nil {
+		t.Fatalf("SaveAccount: %v", err)
+	}
+	reloaded, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if reloaded.Account != "+12025550101" || reloaded.Addr != "127.0.0.1:8081" || reloaded.StartDaemon {
+		t.Fatalf("account saved but other settings lost: %+v", reloaded)
+	}
+	if err := c.SaveAccount("not-a-number"); err == nil {
+		t.Fatal("expected error for invalid account")
+	}
+}
+
 func TestDefaultSettingsPath(t *testing.T) {
 	t.Setenv("HOME", "/home/test-user")
 	path, err := DefaultSettingsPath()

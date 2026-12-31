@@ -21,32 +21,52 @@ import (
 // See the local checkout's man/signal-cli.1.adoc.
 type RegistrationCLI struct {
 	Command []string // invocation prefix, e.g. flatpak run org.asamk.SignalCli
-	Account string   // configured account, used for verify
+	Account string   // configured account, used for verify when nothing was registered
 	DataDir string
 	Timeout time.Duration
+
+	lastRegistered string // number most recently registered via Register
 }
 
 func NewRegistrationCLI(command []string, account, dataDir string, timeout time.Duration) *RegistrationCLI {
 	return &RegistrationCLI{Command: command, Account: account, DataDir: dataDir, Timeout: timeout}
 }
 
-func (c *RegistrationCLI) Register(ctx context.Context, number string) error {
+// Register runs `signal-cli -a <number> register` (with --captcha
+// when a captcha token is supplied). On success it remembers the
+// number so Verify can use it without a settings edit.
+func (c *RegistrationCLI) Register(ctx context.Context, number, captcha string) error {
 	if !validRecipient(number) {
 		return fmt.Errorf("invalid number %q", number)
 	}
+	var args []string
+	if captcha != "" {
+		args = []string{"--captcha", captcha}
+	}
+	args = append(args, "register")
 	// register selects the account itself with -a; no --number flag exists.
-	_, err := c.run(ctx, number, "register")
-	return err
+	if _, err := c.run(ctx, number, args...); err != nil {
+		return err
+	}
+	c.lastRegistered = number
+	return nil
 }
 
+// RegisteredNumber returns the number most recently registered, or "".
+func (c *RegistrationCLI) RegisteredNumber() string { return c.lastRegistered }
+
 func (c *RegistrationCLI) Verify(ctx context.Context, pin string) error {
-	if c.Account == "" {
+	account := c.lastRegistered
+	if account == "" {
+		account = c.Account
+	}
+	if account == "" {
 		return errors.New("no account configured in settings.json")
 	}
 	if !regexp.MustCompile(`^[0-9]{4,8}$`).MatchString(pin) {
 		return errors.New("verification code must be 4-8 digits")
 	}
-	_, err := c.run(ctx, c.Account, "verify", pin)
+	_, err := c.run(ctx, account, "verify", pin)
 	return err
 }
 

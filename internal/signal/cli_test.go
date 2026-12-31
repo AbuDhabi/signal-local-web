@@ -38,7 +38,7 @@ func readArgs(t *testing.T, bin string) string {
 func TestRegisterUsesDashA(t *testing.T) {
 	bin := writeFakeCLI(t)
 	c := NewRegistrationCLI([]string{bin}, "", "/data", 5*time.Second)
-	if err := c.Register(context.Background(), "+12025550102"); err != nil {
+	if err := c.Register(context.Background(), "+12025550102", ""); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	if got := readArgs(t, bin); got != "-a +12025550102 --data-dir /data register" {
@@ -54,6 +54,34 @@ func TestVerifyUsesConfiguredAccount(t *testing.T) {
 	}
 	if got := readArgs(t, bin); got != "-a +12025550101 verify 123456" {
 		t.Fatalf("unexpected args: %q", got)
+	}
+}
+
+func TestRegisterWithCaptcha(t *testing.T) {
+	bin := writeFakeCLI(t)
+	c := NewRegistrationCLI([]string{bin}, "", "", 5*time.Second)
+	if err := c.Register(context.Background(), "+12025550102", "signalcaptcha://token"); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if got := readArgs(t, bin); got != "-a +12025550102 --captcha signalcaptcha://token register" {
+		t.Fatalf("unexpected args: %q", got)
+	}
+	if c.RegisteredNumber() != "+12025550102" {
+		t.Fatalf("RegisteredNumber should be the registered number, got %q", c.RegisteredNumber())
+	}
+}
+
+func TestVerifyUsesRegisteredNumber(t *testing.T) {
+	bin := writeFakeCLI(t)
+	c := NewRegistrationCLI([]string{bin}, "+12025550101", "", 5*time.Second)
+	if err := c.Register(context.Background(), "+12025550102", ""); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if err := c.Verify(context.Background(), "123456"); err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if got := readArgs(t, bin); got != "-a +12025550102 verify 123456" {
+		t.Fatalf("verify should use the registered number, got %q", got)
 	}
 }
 

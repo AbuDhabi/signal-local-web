@@ -81,13 +81,9 @@ the QR when it has a terminal) and converts its half-block QR output
 to an SVG shown in the UI; the `sgnl://linkdevice` URI is also shown
 as text. If a PTY is unavailable, only the URI is shown.
 
-Then set `"account"` to the linked number (the `Associated with:`
-output / `link/status` response) in `~/.signal/settings.json` and run
-the web server; it starts the daemon:
-
-```sh
-./bin/signal-local-web
-```
+When the link succeeds, the server saves `"account"` (the
+`Associated with:` number) to `~/.signal/settings.json` itself and
+starts the daemon and event feed — no restart needed.
 
 **New number only:** register and verify with SMS:
 
@@ -98,9 +94,9 @@ flatpak run org.asamk.SignalCli -a +12025550101 register
 # 2. Verify with the SMS code (UI POST /api/verify, or manually):
 flatpak run org.asamk.SignalCli -a +12025550101 verify 123456
 
-# 3. Set "account" to "+12025550101" in ~/.signal/settings.json, then
-#    run the web server; it starts the daemon:
-./bin/signal-local-web
+# Verify via the UI uses the just-registered number and saves it as
+# "account" in ~/.signal/settings.json, then starts the daemon.
+# Register takes an optional --captcha token when Signal demands one.
 ```
 
 ## Troubleshooting
