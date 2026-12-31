@@ -1,6 +1,7 @@
 package signal
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -31,35 +32,60 @@ type Client interface {
 	DaemonState() (state, detail string)
 	StartDaemon(ctx context.Context) error
 	StopDaemon()
+	// StartLink starts `signal-cli link` (no -a: linking creates the
+	// account) and returns the sgnl://linkdevice URI (and, when
+	// available, an SVG QR code of it) as soon as they are printed,
+	// so the caller can show them for scanning while the subprocess
+	// waits for the phone. LinkStatus reports progress:
+	// "linking" / "linked" / "failed" / "timeout" / "idle".
+	StartLink(name string) (uri, qr string, err error)
+	LinkStatus() LinkStatus
+}
+
+// LinkStatus is the progress of a `link` subprocess.
+type LinkStatus struct {
+	State   string `json:"state"`
+	URI     string `json:"uri,omitempty"`
+	QR      string `json:"qr,omitempty"` // SVG QR code of URI, when printed
+	Account string `json:"account,omitempty"`
+	Detail  string `json:"detail,omitempty"`
 }
 
 type ClientImpl struct {
-	rpc    *DaemonClient
-	reg    *RegistrationCLI
-	command []string // invocation prefix, e.g. flatpak run org.asamk.SignalCli signal-cli
-	account string
-	dataDir string
-	rpcAddr string
+	rpc         *DaemonClient
+	reg         *RegistrationCLI
+	command     []string // invocation prefix, e.g. flatpak run org.asamk.SignalCli
+	account     string
+	dataDir     string
+	rpcAddr     string
 	startDaemon bool
-	timeout time.Duration
+	timeout     time.Duration
 
 	daemonCmd *exec.Cmd
 
-	daemonMu    sync.Mutex
-	daemonState string
+	daemonMu     sync.Mutex
+	daemonState  string
 	daemonDetail string
+
+	linkMu       sync.Mutex
+	linkCmd      *exec.Cmd
+	linkStatus   LinkStatus
+	linkQRActive bool
+	linkQRLines  []string
+	linkOutMu    sync.Mutex
+	linkOut      bytes.Buffer
 }
 
 func NewClient(command []string, account, dataDir, rpcAddr string, startDaemon bool, timeout time.Duration) *ClientImpl {
 	return &ClientImpl{
-		rpc:    NewDaemonClient(rpcAddr, timeout),
-		reg:    NewRegistrationCLI(command, account, dataDir, timeout),
-		command: command,
-		account: account,
-		dataDir: dataDir,
-		rpcAddr: rpcAddr,
+		rpc:         NewDaemonClient(rpcAddr, timeout),
+		reg:         NewRegistrationCLI(command, account, dataDir, timeout),
+		command:     command,
+		account:     account,
+		dataDir:     dataDir,
+		rpcAddr:     rpcAddr,
 		startDaemon: startDaemon,
-		timeout: timeout,
+		timeout:     timeout,
 	}
 }
 
@@ -91,6 +117,295 @@ func (c *ClientImpl) DaemonState() (string, string) {
 	c.daemonMu.Lock()
 	defer c.daemonMu.Unlock()
 	return c.daemonState, c.daemonDetail
+}
+
+func (c *ClientImpl) setLinkStatus(status LinkStatus) {
+	c.linkMu.Lock()
+	defer c.linkMu.Unlock()
+	c.linkStatus = status
+}
+
+func (c *ClientImpl) LinkStatus() LinkStatus {
+	c.linkMu.Lock()
+	defer c.linkMu.Unlock()
+	return c.linkStatus
+}
+
+func (c *ClientImpl) appendLinkOutput(s string) {
+	c.linkOutMu.Lock()
+	defer c.linkOutMu.Unlock()
+	c.linkOut.WriteString(s + "\n")
+}
+
+func (c *ClientImpl) linkOutputTail() string {
+	c.linkOutMu.Lock()
+	defer c.linkOutMu.Unlock()
+	s := strings.TrimSpace(c.linkOut.String())
+	if len(s) > 500 {
+		s = s[len(s)-500:]
+	}
+	return s
+}
+
+// StartLink runs `signal-cli [--data-dir <dir>] link [-n <name>]` in the
+// background and returns the device-link URI once it is printed.
+// signal-cli waits up to 120s for the phone to scan the QR code / URI,
+// so this must not block the HTTP handler: a Wait goroutine records
+// the outcome ("linked" / "failed" / "timeout") in LinkStatus.
+// For an account that already exists (phone / Signal Desktop), this is
+// the correct setup — SMS register/verify is only for a new number.
+func (c *ClientImpl) StartLink(name string) (string, string, error) {
+	c.linkMu.Lock()
+	if c.linkStatus.State == "linking" && c.linkStatus.URI != "" {
+		uri, qr := c.linkStatus.URI, c.linkStatus.QR
+		c.linkMu.Unlock()
+		return uri, qr, nil
+	}
+	if c.linkStatus.State == "linked" {
+		c.linkMu.Unlock()
+		return "", "", fmt.Errorf("already linked as %s", c.linkStatus.Account)
+	}
+	c.linkMu.Unlock()
+	if len(c.command) == 0 {
+		return "", "", fmt.Errorf("no signal-cli command configured")
+	}
+	if _, err := exec.LookPath(c.command[0]); err != nil {
+		return "", "", fmt.Errorf("%q not found in PATH", c.command[0])
+	}
+	args := append([]string{}, c.command...)
+	if c.dataDir != "" {
+		args = append(args, "--data-dir", c.dataDir)
+	}
+	args = append(args, "link")
+	if name != "" {
+		args = append(args, "-n", name)
+	}
+	cmd := exec.Command(args[0], args[1:]...)
+	// signal-cli only prints the QR code when it has a terminal
+	// (System.console() != nil). Run under a PTY so the QR appears;
+	// fall back to plain pipes (URI only) if a PTY is unavailable.
+	var pty *ptyPair
+	if p, err := openPTY(); err == nil {
+		pty = p
+		cmd.Stdin = p.slave
+		cmd.Stdout = p.slave
+		cmd.Stderr = p.slave
+	}
+	if pty == nil {
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			return "", "", fmt.Errorf("stdout pipe: %w", err)
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			return "", "", fmt.Errorf("stderr pipe: %w", err)
+		}
+		if err := cmd.Start(); err != nil {
+			return "", "", fmt.Errorf("failed to start link: %w", err)
+		}
+		c.linkCmd = cmd
+		c.setLinkStatus(LinkStatus{State: "linking", Detail: fmt.Sprintf("starting %s", strings.Join(args, " "))})
+		var readers sync.WaitGroup
+		readers.Add(2)
+		go func() {
+			defer readers.Done()
+			scanLinkOutput(stdout, c.handleLinkLine)
+		}()
+		go func() {
+			defer readers.Done()
+			sc := bufio.NewScanner(stderr)
+			sc.Buffer(make([]byte, 64*1024), 1024*1024)
+			for sc.Scan() {
+				if line := strings.TrimSpace(sc.Text()); line != "" {
+					c.appendLinkOutput(line)
+				}
+			}
+		}()
+		return c.waitForLinkURI(cmd, &readers)
+	}
+	if err := cmd.Start(); err != nil {
+		pty.master.Close()
+		pty.slave.Close()
+		return "", "", fmt.Errorf("failed to start link: %w", err)
+	}
+	pty.slave.Close()
+	c.linkCmd = cmd
+	c.setLinkStatus(LinkStatus{State: "linking", Detail: fmt.Sprintf("starting %s", strings.Join(args, " "))})
+	var readers sync.WaitGroup
+	readers.Add(1)
+	go func() {
+		defer readers.Done()
+		scanLinkOutput(pty.master, c.handleLinkLine)
+	}()
+	return c.waitForLinkURI(cmd, &readers)
+}
+
+// waitForLinkURI starts the background Wait/timeout goroutines for a
+// link subprocess already started, then waits (up to 45s) for the
+// URI to be printed.
+func (c *ClientImpl) waitForLinkURI(cmd *exec.Cmd, readers *sync.WaitGroup) (string, string, error) {
+	go func() {
+		// signal-cli waits 30s for the URI and 120s for the scan;
+		// kill a link attempt that outlives both.
+		time.Sleep(180 * time.Second)
+		st := c.LinkStatus()
+		if st.State == "linking" && c.linkCmd != nil && c.linkCmd.Process != nil {
+			_ = c.linkCmd.Process.Kill()
+		}
+	}()
+	go func() {
+		err := cmd.Wait()
+		readers.Wait()
+		st := c.LinkStatus()
+		if st.State != "linking" {
+			return
+		}
+		if st.Account != "" && err == nil {
+			st.State = "linked"
+			st.Detail = fmt.Sprintf("linked as %s", st.Account)
+			log.Printf("signal-cli link finished: associated with %s", st.Account)
+		} else {
+			st.State = "failed"
+			st.Detail = fmt.Sprintf("link exited: %v", err)
+			if tail := c.linkOutputTail(); tail != "" {
+				st.Detail += "\n" + tail
+			}
+			log.Printf("warning: signal-cli link failed: %v", err)
+		}
+		c.setLinkStatus(st)
+	}()
+
+	deadline := time.Now().Add(45 * time.Second)
+	for time.Now().Before(deadline) {
+		st := c.LinkStatus()
+		if st.URI != "" {
+			return st.URI, st.QR, nil
+		}
+		if st.State != "linking" {
+			return "", "", fmt.Errorf("link failed before URI: %s", st.Detail)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if c.linkCmd != nil && c.linkCmd.Process != nil {
+		_ = c.linkCmd.Process.Kill()
+	}
+	c.setLinkStatus(LinkStatus{State: "timeout", Detail: "link URI not printed within 45s"})
+	return "", "", fmt.Errorf("link URI not printed within 45s")
+}
+
+// scanLinkOutput feeds every line of reader to handle.
+func scanLinkOutput(reader io.Reader, handle func(string)) {
+	sc := bufio.NewScanner(reader)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		handle(strings.TrimRight(sc.Text(), "\r"))
+	}
+}
+
+// handleLinkLine records the link URI, the terminal QR block
+// (converted to an SVG), and the "Associated with:" result.
+func (c *ClientImpl) handleLinkLine(line string) {
+	switch line {
+	case "\x1b[37;40m": // QR block start (signal-cli LinkCommand)
+		c.linkMu.Lock()
+		c.linkQRActive = true
+		c.linkQRLines = nil
+		c.linkMu.Unlock()
+		return
+	case "\x1b[39;49m": // QR block end
+		c.linkMu.Lock()
+		c.linkQRActive = false
+		lines := c.linkQRLines
+		c.linkQRLines = nil
+		if qr := halfBlockQRToSVG(lines); qr != "" {
+			c.linkStatus.QR = qr
+		}
+		c.linkMu.Unlock()
+		return
+	}
+	if line == "" {
+		return
+	}
+	c.appendLinkOutput(line)
+	c.linkMu.Lock()
+	if c.linkQRActive {
+		c.linkQRLines = append(c.linkQRLines, line)
+		c.linkMu.Unlock()
+		return
+	}
+	if c.linkStatus.URI == "" && strings.Contains(line, "sgnl://") {
+		if strings.HasPrefix(line, "sgnl://") {
+			c.linkStatus.URI = line
+		} else {
+			c.linkStatus.URI = line[strings.Index(line, "sgnl://"):]
+		}
+	}
+	if strings.HasPrefix(line, "Associated with:") {
+		c.linkStatus.Account = strings.TrimSpace(strings.TrimPrefix(line, "Associated with:"))
+	}
+	c.linkMu.Unlock()
+}
+
+// halfBlockQRToSVG converts signal-cli's half-block terminal QR
+// (each character encodes two vertically stacked modules) to an
+// SVG image: ' ' = both black, '▀' = upper black, '▄' = lower
+// black, '█' = both white.
+func halfBlockQRToSVG(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	rows := [][]rune{}
+	for _, line := range lines {
+		r := []rune(line)
+		if len(r) == 0 {
+			return ""
+		}
+		rows = append(rows, r)
+	}
+	cols := len(rows[0])
+	for _, r := range rows {
+		if len(r) != cols {
+			return ""
+		}
+	}
+	height := 2*len(rows) - 1 // QR dimensions are odd
+	grid := make([][]bool, height)
+	for i := range grid {
+		grid[i] = make([]bool, cols)
+	}
+	for y, r := range rows {
+		for x, ch := range r {
+			switch ch {
+			case ' ':
+				grid[2*y][x] = true
+				if 2*y+1 < height {
+					grid[2*y+1][x] = true
+				}
+			case '▀':
+				grid[2*y][x] = true
+			case '▄':
+				if 2*y+1 < height {
+					grid[2*y+1][x] = true
+				}
+			}
+		}
+	}
+	scale := 10
+	quiet := 4
+	w := (cols + 2*quiet) * scale
+	h := (height + 2*quiet) * scale
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 %d %d">`, w, h)
+	fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="#ffffff"/>`, w, h)
+	for y := 0; y < height; y++ {
+		for x := 0; x < cols; x++ {
+			if grid[y][x] {
+				fmt.Fprintf(&b, `<rect x="%d" y="%d" width="%d" height="%d" fill="#000000"/>`, (x+quiet)*scale, (y+quiet)*scale, scale, scale)
+			}
+		}
+	}
+	b.WriteString("</svg>")
+	return b.String()
 }
 
 // StartDaemon runs `signal-cli -a <account> [--data-dir <dir>] daemon
@@ -185,6 +500,9 @@ func daemonOutputTail(buf *bytes.Buffer) string {
 func (c *ClientImpl) StopDaemon() {
 	if c.daemonCmd != nil && c.daemonCmd.Process != nil {
 		_ = c.daemonCmd.Process.Kill()
+	}
+	if c.linkCmd != nil && c.linkCmd.Process != nil {
+		_ = c.linkCmd.Process.Kill()
 	}
 }
 

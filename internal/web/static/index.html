@@ -14,9 +14,18 @@
 <main>
   <section id="setup" class="panel hidden" aria-label="Account setup">
     <h2>Account setup</h2>
-    <p>Register this number with <code>signal-cli</code>, then enter the SMS verification PIN. Set <code>"account"</code> in <code>~/.signal/settings.json</code> to the same number and restart the server before sending.</p>
+    <p><strong>Existing account (phone / Signal Desktop):</strong> use <em>Link</em> below — it adds this web client as a linked device and does <em>not</em> re-register your number. <strong>New number only:</strong> use Register, then enter the SMS verification PIN.</p>
+    <form id="link-form">
+      <label>Device name
+        <input id="link-name" type="text" placeholder="web" value="web">
+      </label>
+      <button type="submit">Link device</button>
+    </form>
+    <div id="link-qr" aria-label="QR code to scan"></div>
+    <p id="link-uri" class="result" aria-live="polite"></p>
+    <p id="link-status" class="result" aria-live="polite"></p>
     <form id="register-form">
-      <label>Phone number (E.164)
+      <label>Phone number (E.164, new number only)
         <input id="register-number" type="tel" placeholder="+12345678901" required>
       </label>
       <button type="submit">Register</button>
@@ -28,6 +37,7 @@
       <button type="submit">Verify</button>
     </form>
     <p id="setup-result" class="result" aria-live="polite"></p>
+    <p>After linking (or verifying), set <code>"account"</code> in <code>~/.signal/settings.json</code> to the linked number and restart the server before sending.</p>
   </section>
 
   <aside aria-label="Conversations">

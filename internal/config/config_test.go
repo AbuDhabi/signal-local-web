@@ -24,14 +24,14 @@ func TestLoadCreatesDefaultsWhenMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if c.Addr != "127.0.0.1:8080" || c.RPCAddr != "127.0.0.1:7584" || len(c.CLICommand) != 4 || c.CLICommand[0] != "flatpak" || !c.StartDaemon || c.CLITimeout.String() != "30s" || c.DataDir != "./data" {
+	if c.Addr != "127.0.0.1:8080" || c.RPCAddr != "127.0.0.1:7584" || len(c.CLICommand) != 3 || c.CLICommand[0] != "flatpak" || !c.StartDaemon || c.CLITimeout.String() != "30s" || c.DataDir != "./data" {
 		t.Fatalf("unexpected defaults: %+v", c)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("settings file was not created: %v", err)
 	}
-	for _, want := range []string{`"web_addr": "127.0.0.1:8080"`, `"cli_command": "flatpak run org.asamk.SignalCli signal-cli"`, `"cli_http_addr": "127.0.0.1:7584"`, `"start_daemon": true`} {
+	for _, want := range []string{`"web_addr": "127.0.0.1:8080"`, `"cli_command": "flatpak run org.asamk.SignalCli"`, `"cli_http_addr": "127.0.0.1:7584"`, `"start_daemon": true`} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("created settings missing %s:\n%s", want, data)
 		}
@@ -48,8 +48,23 @@ func TestLoadUsesExistingFileAndFillsMissingKeys(t *testing.T) {
 	if c.Account != "+12345678901" || c.StartDaemon || c.CLITimeout.String() != "5s" {
 		t.Fatalf("explicit values not honoured: %+v", c)
 	}
-	if c.Addr != "127.0.0.1:8080" || c.RPCAddr != "127.0.0.1:7584" || len(c.CLICommand) != 4 || c.DataDir != "./data" {
+	if c.Addr != "127.0.0.1:8080" || c.RPCAddr != "127.0.0.1:7584" || len(c.CLICommand) != 3 || c.DataDir != "./data" {
 		t.Fatalf("missing keys should fall back to defaults: %+v", c)
+	}
+}
+
+func TestLoadStripsRedundantSignalCliToken(t *testing.T) {
+	// Old default: flatpak run already launches signal-cli (command=signal-cli
+	// in the Flatpak metadata), so a trailing "signal-cli" would be an
+	// invalid subcommand choice.
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeSettingsFile(t, path, `{"cli_command": "flatpak run org.asamk.SignalCli signal-cli"}`)
+	c, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if len(c.CLICommand) != 3 || c.CLICommand[2] != "org.asamk.SignalCli" {
+		t.Fatalf("expected normalized cli_command, got %v", c.CLICommand)
 	}
 }
 

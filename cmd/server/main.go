@@ -22,7 +22,7 @@ func main() {
 	// signal-cli (installed via Flatpak: org.asamk.SignalCli 0.14.11)
 	// is used via its JSON-RPC daemon (HTTP); register/verify go
 	// through the CLI. Default command:
-	// `flatpak run org.asamk.SignalCli signal-cli` — see docs/signal-cli.md.
+	// `flatpak run org.asamk.SignalCli` — see docs/signal-cli.md.
 	client := signalsvc.NewClient(cfg.CLICommand, cfg.Account, cfg.CLIDataDir, cfg.RPCAddr, cfg.StartDaemon, cfg.CLITimeout)
 
 	st, err := store.New(filepath.Join(cfg.DataDir, "messages.json"))

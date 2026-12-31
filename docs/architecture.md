@@ -6,7 +6,7 @@
 |---|---|
 | `cmd/server/main.go` | Load config, wire dependencies, start daemon, graceful shutdown. |
 | `internal/config` | Load `~/.signal/settings.json` (creating it with defaults if missing); refuse non-loopback web and daemon addresses. |
-| `internal/signal` | `Client` interface: daemon JSON-RPC/SSE (`rpc.go`), daemon lifecycle (`client.go`), CLI register/verify (`cli.go`). |
+| `internal/signal` | `Client` interface: daemon JSON-RPC/SSE (`rpc.go`), daemon lifecycle and `link` (`client.go`), CLI register/verify (`cli.go`). |
 | `internal/store` | Thread-safe in-memory message store, persisted to JSON. |
 | `internal/web` | HTTP handlers, middleware, SSE, embedded static UI. |
 
@@ -23,9 +23,12 @@
    decodes `envelope.dataMessage.message` events, stores them, and
    broadcasts a refresh hint to UI SSE subscribers. Reconnects use
    `Last-Event-ID` so the daemon replays missed events. No polling.
-4. **Register/verify:** CLI subprocesses only
-   (`-a <number> register`, `-a <account> verify <code>`), because
-   single-account daemons do not offer these via JSON-RPC.
+4. **Link / register / verify:** CLI subprocesses only
+   (`link` — no `-a`; `-a <number> register`, `-a <account> verify
+   <code>`), because single-account daemons do not offer these via
+   JSON-RPC. `link` is for existing accounts (scan the printed
+   `sgnl://linkdevice` URI with the phone); register/verify are for
+   new numbers only.
 5. **Read:** `GET /api/conversations` and `GET /api/messages?recipient=…`
    are served purely from the local store.
 

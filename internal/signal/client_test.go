@@ -67,6 +67,82 @@ func TestStartDaemonDisabled(t *testing.T) {
 	}
 }
 
+// writeFakeLink records its args, prints a half-block QR block
+// (as signal-cli does under a terminal), then a link URI, then
+// (after a short delay, as if the phone scanned it)
+// "Associated with:".
+func writeFakeLink(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "link")
+	script := "#!/bin/sh\n" +
+		"printf '%s' \"$*\" > " + filepath.Join(dir, "args") + "\n" +
+		"printf '\\033[37;40m\\n'\n" +
+		"printf '█▀▄\\n'\n" +
+		"printf '▄▀█\\n'\n" +
+		"printf '\\033[39;49m\\n'\n" +
+		"echo 'sgnl://linkdevice?uuid=abc&pub_key=xyz'\n" +
+		"sleep 1\n" +
+		"echo 'Associated with: +12025550101'\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestStartLinkReturnsURIAndLinks(t *testing.T) {
+	bin := writeFakeLink(t)
+	c := NewClient([]string{bin}, "", "/data", "127.0.0.1:7584", true, time.Second)
+	defer c.StopDaemon()
+	uri, qr, err := c.StartLink("web")
+	if err != nil {
+		t.Fatalf("StartLink: %v", err)
+	}
+	if uri != "sgnl://linkdevice?uuid=abc&pub_key=xyz" {
+		t.Fatalf("unexpected URI %q", uri)
+	}
+	if !strings.Contains(qr, "<svg") || !strings.Contains(qr, `<rect x="50" y="40"`) {
+		t.Fatalf("expected QR SVG, got %q", qr)
+	}
+	if data, err := os.ReadFile(filepath.Join(filepath.Dir(bin), "args")); err != nil || string(data) != "--data-dir /data link -n web" {
+		t.Fatalf("link must use no -a, got %q (%v)", data, err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := c.LinkStatus(); st.State == "linked" && st.Account == "+12025550101" {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("expected linked, got %+v", c.LinkStatus())
+}
+
+func TestStartLinkMissingCommand(t *testing.T) {
+	c := NewClient([]string{"definitely-not-a-real-binary"}, "", "", "127.0.0.1:7584", true, time.Second)
+	if _, _, err := c.StartLink("web"); err == nil {
+		t.Fatal("expected error for missing command")
+	}
+}
+
+func TestHalfBlockQRToSVG(t *testing.T) {
+	// '▀' = upper black, '▄' = lower black, ' ' = both black,
+	// '█' = both white. With quiet zone 4 and scale 10:
+	// black modules at (0,0), (1,1), (0,2).
+	svg := halfBlockQRToSVG([]string{"▀▄", " █"})
+	for _, want := range []string{
+		`<rect x="40" y="40"`,
+		`<rect x="50" y="50"`,
+		`<rect x="40" y="60"`,
+	} {
+		if !strings.Contains(svg, want) {
+			t.Fatalf("missing %s in %s", want, svg)
+		}
+	}
+	if halfBlockQRToSVG(nil) != "" || halfBlockQRToSVG([]string{"▀", "▀▄"}) != "" {
+		t.Fatal("expected empty SVG for empty/ragged QR")
+	}
+}
+
 func TestStartDaemonTimeout(t *testing.T) {
 	bin := writeFakeDaemon(t, "sleep")
 	c := NewClient([]string{bin}, "+12025550101", "", "127.0.0.1:7584", true, time.Second)

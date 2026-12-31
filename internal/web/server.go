@@ -25,8 +25,8 @@ type Server struct {
 	client signal.Client
 	store  *store.Store
 
-	mu      sync.Mutex
-	subs    map[chan string]struct{}
+	mu   sync.Mutex
+	subs map[chan string]struct{}
 }
 
 func New(cfg *config.Config, client signal.Client, st *store.Store) *Server {
@@ -41,6 +41,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/register", s.handleRegister)
 	mux.HandleFunc("/api/verify", s.handleVerify)
+	mux.HandleFunc("/api/link", s.handleLink)
+	mux.HandleFunc("/api/link/status", s.handleLinkStatus)
 	mux.HandleFunc("/api/devices", s.handleDevices)
 	mux.HandleFunc("/api/conversations", s.handleConversations)
 	mux.HandleFunc("/api/messages", s.handleMessages)
@@ -181,13 +183,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	state, detail := s.client.DaemonState()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"account":           s.cfg.Account,
-		"signalCliCommand":  strings.Join(s.cfg.CLICommand, " "),
-		"signalCliDaemon":   s.cfg.RPCAddr,
+		"account":            s.cfg.Account,
+		"signalCliCommand":   strings.Join(s.cfg.CLICommand, " "),
+		"signalCliDaemon":    s.cfg.RPCAddr,
 		"signalCliAvailable": s.client.Available(),
-		"daemonState":       state,
-		"daemonDetail":      detail,
-		"storePath":         filepathJoin(s.cfg.DataDir, "messages.json"),
+		"daemonState":        state,
+		"daemonDetail":       detail,
+		"storePath":          filepathJoin(s.cfg.DataDir, "messages.json"),
 	})
 }
 
@@ -227,6 +229,38 @@ func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "verified"})
+}
+
+// handleLink starts `signal-cli link` for an existing account (phone /
+// Signal Desktop) and returns the sgnl://linkdevice URI to scan with
+// the Signal app. The link subprocess keeps waiting in the background;
+// poll /api/link/status until it reports "linked".
+func (s *Server) handleLink(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	uri, qr, err := s.client.StartLink(req.Name)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	resp := map[string]string{"status": "linking", "uri": uri}
+	if qr != "" {
+		resp["qr"] = qr
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleLinkStatus(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.client.LinkStatus())
 }
 
 func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {

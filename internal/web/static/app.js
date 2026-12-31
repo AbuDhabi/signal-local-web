@@ -99,6 +99,41 @@ async function submitJSON(formId, resultId, path, body) {
 }
 
 el("refresh").addEventListener("click", () => { loadStatus(); loadConversations(); loadMessages(); });
+async function pollLinkStatus() {
+  const deadline = Date.now() + 180000;
+  while (Date.now() < deadline) {
+    try {
+      const st = await (await api("/api/link/status")).json();
+      if (st.state === "linked") {
+        setResult("link-status", "Linked as " + st.account + " — set \"account\" in ~/.signal/settings.json and restart the server.", true);
+        return;
+      }
+      if (st.state !== "linking") {
+        setResult("link-status", "Link failed: " + (st.detail || st.state), false);
+        return;
+      }
+      setResult("link-status", "Waiting for scan…", true);
+    } catch (e) { /* keep polling */ }
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  setResult("link-status", "Link timed out — try again.", false);
+}
+el("link-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  el("link-uri").textContent = "";
+  el("link-qr").innerHTML = "";
+  try {
+    const res = await api("/api/link", { method: "POST", body: JSON.stringify({ name: el("link-name").value.trim() || "web" }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    // Server-generated SVG (built only from the QR module grid).
+    if (data.qr) el("link-qr").innerHTML = data.qr;
+    el("link-uri").textContent = "Scan the QR code (or this URI) with the Signal app on your phone: " + data.uri;
+    pollLinkStatus();
+  } catch (err) {
+    setResult("link-status", "Error: " + err.message, false);
+  }
+});
 el("register-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   await submitJSON("register-form", "setup-result", "/api/register", { number: el("register-number").value.trim() });

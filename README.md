@@ -24,7 +24,7 @@ The Go server:
   non-loopback address) and rejects non-loopback requests / Host headers.
 - Consumes the daemon's `/api/v1/events` SSE feed and stores messages
   in `data/messages.json` (deduplicated by ID); sends via JSON-RPC.
-  `register`/`verify` use the signal-cli CLI subprocess.
+  `link` / `register` / `verify` use the signal-cli CLI subprocess.
 - Serves an embedded single-page UI (no build step, no CDN, no external
   assets) plus a small JSON API.
 - Uses only the Go standard library — no third-party dependencies.
@@ -33,7 +33,7 @@ The Go server:
 
 1. `signal-cli` installed via Flatpak (`org.asamk.SignalCli` 0.14.11).
    The default `cli_command` in settings is
-   `flatpak run org.asamk.SignalCli signal-cli`; change it in
+   `flatpak run org.asamk.SignalCli`; change it in
    `~/.signal/settings.json` for a plain binary. See
    [docs/signal-cli.md](docs/signal-cli.md).
 2. Go 1.18+ to build.
@@ -51,14 +51,20 @@ On first run the server creates `~/.signal/settings.json` with defaults
 file to your E.164 number (e.g. `"+12345678901"`) and restart before
 sending/receiving.
 
-Register and verify (first run):
+Setup (first run):
 
-1. Start the server with `"account"` unset (or set to the number you
-   will use), open the page, and use the setup panel to register the
-   number and enter the SMS verification PIN. The server calls
-   `signal-cli -a <number> register` and `signal-cli -a <account> verify <pin>`.
-2. Set `"account"` in `~/.signal/settings.json` to that number and
-   restart. The daemon then starts and the UI can send/receive.
+- **Existing account (phone / Signal Desktop): use Link.** Start the
+  server with `"account"` unset, open the page, and use the Link form:
+  the server runs `signal-cli link`, shows a `sgnl://linkdevice` URI,
+  and waits for you to scan it with the Signal app on your phone.
+  Do **not** SMS-register a number that is already registered.
+- **New number only:** use the Register form, then enter the SMS
+  verification PIN. The server calls `signal-cli -a <number> register`
+  and `signal-cli -a <account> verify <pin>`.
+
+Then set `"account"` in `~/.signal/settings.json` to the linked /
+registered number and restart. The daemon then starts and the UI can
+send/receive.
 
 See [docs/signal-cli.md](docs/signal-cli.md) for the exact commands the
 server invokes and troubleshooting.
@@ -73,7 +79,7 @@ missing from an existing file fall back to the defaults. See
 | Key | Default | Meaning |
 |---|---|---|
 | `web_addr` | `127.0.0.1:8080` | Bind address; must be loopback. |
-| `cli_command` | `flatpak run org.asamk.SignalCli signal-cli` | signal-cli invocation prefix (whitespace-split, no quoting). Use e.g. `"signal-cli"` for a plain binary install. |
+| `cli_command` | `flatpak run org.asamk.SignalCli` | signal-cli invocation prefix (whitespace-split, no quoting). Use e.g. `"signal-cli"` for a plain binary install. |
 | `account` | _(empty)_ | Your E.164 number, e.g. `"+12345678901"`. |
 | `cli_data_dir` | _(empty)_ | Optional `--data-dir` for signal-cli. |
 | `cli_http_addr` | `127.0.0.1:7584` | signal-cli daemon `--http` address (must be loopback). |
@@ -88,7 +94,9 @@ missing from an existing file fall back to the defaults. See
 |---|---|---|
 | `/api/health` | GET | `{status:"ok"}` |
 | `/api/status` | GET | Account, signal-cli availability, poll interval. |
-| `/api/register` | POST | `{number}` — register with signal-cli. |
+| `/api/link` | POST | `{name}` — start `signal-cli link` for an existing account; returns the `sgnl://linkdevice` URI. |
+| `/api/link/status` | GET | Link progress (`linking` / `linked` / `failed`). |
+| `/api/register` | POST | `{number}` — register a new number with signal-cli. |
 | `/api/verify` | POST | `{pin}` — verify the configured account. |
 | `/api/devices` | GET | `signal-cli list-devices`. |
 | `/api/conversations` | GET | Derived conversation list. |

@@ -11,8 +11,13 @@ AsamK  org.asamk.SignalCli  0.14.11  stable  system
 There is no `signal-cli` on `PATH`; the correct invocation is
 
 ```sh
-flatpak run org.asamk.SignalCli signal-cli …
+flatpak run org.asamk.SignalCli …
 ```
+
+Do **not** add `signal-cli` after the app ID: the Flatpak metadata
+sets `command=signal-cli`, so `flatpak run org.asamk.SignalCli`
+already launches it — an extra `signal-cli` token is parsed as an
+invalid subcommand (`invalid choice: 'signal-cli'`).
 
 The Flatpak manifest grants `--filesystem=home` and `--share=network`,
 so the daemon and CLI share the host data dir
@@ -39,7 +44,7 @@ signal-cli's current interface is **not** a `--json` CLI. It has:
 This server therefore:
 
 1. Starts the daemon subprocess
-   (`flatpak run org.asamk.SignalCli signal-cli -a <account> daemon
+   (`flatpak run org.asamk.SignalCli -a <account> daemon
    --http 127.0.0.1:7584 --no-receive-stdout`) and waits for
    `/api/v1/check`.
 2. Sends via JSON-RPC `send` (`params: {recipient:[...], message}`) and
@@ -48,22 +53,50 @@ This server therefore:
    no `receive` subprocesses. Event data is
    `{"account":…, "envelope":{sourceNumber, timestamp,
    dataMessage:{message,…}}}`; only data messages with a body are stored.
-4. Registers/verifies via the CLI subprocess only (single-account
-   daemons do not offer these via JSON-RPC):
-   `signal-cli -a <number> register` and
-   `signal-cli -a <account> verify <code>`.
+4. Links / registers / verifies via the CLI subprocess only
+   (single-account daemons do not offer these via JSON-RPC):
+   `signal-cli link [-n <name>]` (no `-a`), `signal-cli -a <number> register`
+   and `signal-cli -a <account> verify <code>`.
 
 Set `"start_daemon": false` in `~/.signal/settings.json` to run the
 daemon yourself instead: `signal-cli -a <account> daemon --http 127.0.0.1:7584`.
 
 ## First-time setup
 
+**Existing account (phone / Signal Desktop): link, do not register.**
+`link` adds this client as a linked device to the account you already
+have; SMS `register` is for a brand-new number and must not be used
+for a number that is already registered. Link prints a
+`sgnl://linkdevice?uuid=…` URI (and a QR code in a terminal) and waits
+up to 120s for the phone to scan it:
+
+```sh
+# Via the UI (POST /api/link, then poll /api/link/status), or manually:
+flatpak run org.asamk.SignalCli link -n web
+# Scan the QR / URI with the Signal app on your phone.
+```
+
+The server runs `link` under a pseudo-terminal (signal-cli only prints
+the QR when it has a terminal) and converts its half-block QR output
+to an SVG shown in the UI; the `sgnl://linkdevice` URI is also shown
+as text. If a PTY is unavailable, only the URI is shown.
+
+Then set `"account"` to the linked number (the `Associated with:`
+output / `link/status` response) in `~/.signal/settings.json` and run
+the web server; it starts the daemon:
+
+```sh
+./bin/signal-local-web
+```
+
+**New number only:** register and verify with SMS:
+
 ```sh
 # 1. Register via the UI (POST /api/register) or manually:
-flatpak run org.asamk.SignalCli signal-cli -a +12345678901 register
+flatpak run org.asamk.SignalCli -a +12345678901 register
 
 # 2. Verify with the SMS code (UI POST /api/verify, or manually):
-flatpak run org.asamk.SignalCli signal-cli -a +12345678901 verify 123456
+flatpak run org.asamk.SignalCli -a +12345678901 verify 123456
 
 # 3. Set "account" to "+12345678901" in ~/.signal/settings.json, then
 #    run the web server; it starts the daemon:

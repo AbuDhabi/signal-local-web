@@ -15,18 +15,18 @@ type Message struct {
 
 // Conversation summarizes one peer (one other party).
 type Conversation struct {
-	Peer       string `json:"peer"`
-	LastText   string `json:"last_text,omitempty"`
-	LastAt     int64  `json:"last_at"`
-	Count      int    `json:"count"`
-	Unread     int    `json:"unread,omitempty"`
+	Peer     string `json:"peer"`
+	LastText string `json:"last_text,omitempty"`
+	LastAt   int64  `json:"last_at"`
+	Count    int    `json:"count"`
+	Unread   int    `json:"unread,omitempty"`
 }
 
 // Device mirrors the daemon JSON-RPC `listDevices` result
 // (JsonDevice in signal-cli: id, name, createdTimestamp, lastSeenTimestamp).
 type Device struct {
-	ID            int64  `json:"id"`
-	Name          string `json:"name,omitempty"`
-	Created       int64  `json:"createdTimestamp,omitempty"`
-	LastSeen      int64  `json:"lastSeenTimestamp,omitempty"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name,omitempty"`
+	Created  int64  `json:"createdTimestamp,omitempty"`
+	LastSeen int64  `json:"lastSeenTimestamp,omitempty"`
 }

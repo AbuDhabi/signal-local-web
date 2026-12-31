@@ -20,10 +20,10 @@ import (
 // `signal-cli -a <account> verify <code>`.
 // See the local checkout's man/signal-cli.1.adoc.
 type RegistrationCLI struct {
-	Command   []string // invocation prefix, e.g. flatpak run org.asamk.SignalCli signal-cli
-	Account   string // configured account, used for verify
-	DataDir   string
-	Timeout   time.Duration
+	Command []string // invocation prefix, e.g. flatpak run org.asamk.SignalCli
+	Account string   // configured account, used for verify
+	DataDir string
+	Timeout time.Duration
 }
 
 func NewRegistrationCLI(command []string, account, dataDir string, timeout time.Duration) *RegistrationCLI {

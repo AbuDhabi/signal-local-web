@@ -17,13 +17,13 @@ import (
 // Both addresses are intentionally loopback-only: Load refuses to start
 // if either would bind or talk to a non-loopback address.
 type Config struct {
-	SettingsPath string // path of the settings file that produced this config
-	Addr         string // web UI bind address
-	CLICommand   []string // signal-cli invocation prefix, e.g. flatpak run org.asamk.SignalCli signal-cli
-	Account      string // E.164 account for the daemon; empty = setup phase
-	CLIDataDir   string // optional --data-dir for signal-cli
-	RPCAddr      string // signal-cli daemon --http address (JSON-RPC + SSE)
-	StartDaemon  bool   // auto-start the signal-cli daemon subprocess
+	SettingsPath string   // path of the settings file that produced this config
+	Addr         string   // web UI bind address
+	CLICommand   []string // signal-cli invocation prefix, e.g. flatpak run org.asamk.SignalCli
+	Account      string   // E.164 account for the daemon; empty = setup phase
+	CLIDataDir   string   // optional --data-dir for signal-cli
+	RPCAddr      string   // signal-cli daemon --http address (JSON-RPC + SSE)
+	StartDaemon  bool     // auto-start the signal-cli daemon subprocess
 	CLITimeout   time.Duration
 	DataDir      string // web store directory (messages.json)
 	Token        string
@@ -52,7 +52,7 @@ var phoneRe = regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`)
 func DefaultSettings() Settings {
 	return Settings{
 		WebAddr:     strPtr("127.0.0.1:8080"),
-		CLICommand:  strPtr("flatpak run org.asamk.SignalCli signal-cli"),
+		CLICommand:  strPtr("flatpak run org.asamk.SignalCli"),
 		Account:     strPtr(""),
 		CLIDataDir:  strPtr(""),
 		CLIHTTPAddr: strPtr("127.0.0.1:7584"),
@@ -163,10 +163,18 @@ func (s Settings) toConfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cli_timeout %q: %w", strOr(s.CLITimeout, "30s"), err)
 	}
+	// The Flatpak app's metadata sets command=signal-cli, so
+	// `flatpak run org.asamk.SignalCli` already launches signal-cli;
+	// a trailing "signal-cli" token would be parsed as an invalid
+	// subcommand. Drop it from settings written with the old default.
+	cmd := strings.Fields(strOr(s.CLICommand, ""))
+	if len(cmd) == 4 && cmd[0] == "flatpak" && cmd[1] == "run" && cmd[3] == "signal-cli" {
+		cmd = cmd[:3]
+	}
 	return &Config{
 		SettingsPath: path,
 		Addr:         strOr(s.WebAddr, "127.0.0.1:8080"),
-		CLICommand:   strings.Fields(strOr(s.CLICommand, "")),
+		CLICommand:   cmd,
 		Account:      strOr(s.Account, ""),
 		CLIDataDir:   strOr(s.CLIDataDir, ""),
 		RPCAddr:      strOr(s.CLIHTTPAddr, "127.0.0.1:7584"),
