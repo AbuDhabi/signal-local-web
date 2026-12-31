@@ -167,6 +167,12 @@ function renderMessages() {
       }
       if (!m.text && !m.attachments?.length && m.view_once) body.textContent = "View-once message";
       bubble.appendChild(body);
+      if (outgoing && m.edit_timestamps && m.edit_timestamps.length) {
+        const edited = document.createElement("span");
+        edited.className = "bubble-edited";
+        edited.textContent = "edited";
+        bubble.appendChild(edited);
+      }
       if (outgoing && m.status) {
         const status = document.createElement("span");
         status.className = "bubble-status";
@@ -223,6 +229,40 @@ function renderMessages() {
       react.setAttribute("aria-label", "React to this message");
       react.addEventListener("click", () => openReactionPicker(bubble, m));
       bubble.appendChild(react);
+      if (outgoing && m.author === state.ownUUID) {
+        const within24h = Date.now() - m.timestamp <= 24 * 60 * 60 * 1000;
+        if (within24h) {
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "bubble-action edit-btn";
+          editBtn.textContent = "Edit";
+          editBtn.setAttribute("aria-label", "Edit this message");
+          editBtn.addEventListener("click", async () => {
+            const text = window.prompt("Edit message", m.text || "");
+            if (text === null || !text.trim()) return;
+            try {
+              await postJSON("/api/edit", { chat_id: m.chat_id, timestamp: m.timestamp, text: text.trim() });
+              await loadMessages({ preserve: true });
+              await loadConversations();
+            } catch (err) { /* edit failed */ }
+          });
+          bubble.appendChild(editBtn);
+        }
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "bubble-action delete-btn";
+        deleteBtn.textContent = "Delete";
+        deleteBtn.setAttribute("aria-label", "Delete this message");
+        deleteBtn.addEventListener("click", async () => {
+          const scope = within24h && window.confirm("Delete for everyone? (Cancel deletes only for you)") ? "everyone" : "me";
+          try {
+            await postJSON("/api/delete", { chat_id: m.chat_id, timestamp: m.timestamp, scope });
+            await loadMessages({ preserve: true });
+            await loadConversations();
+          } catch (err) { /* delete failed */ }
+        });
+        bubble.appendChild(deleteBtn);
+      }
     }
     container.appendChild(bubble);
   }

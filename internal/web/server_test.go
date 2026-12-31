@@ -59,6 +59,10 @@ func (f *fakeClient) Groups(_ context.Context) ([]signal.Group, error) {
 	return []signal.Group{{ID: "g1", Name: "Fake Group"}}, nil
 }
 func (f *fakeClient) SendSyncRequest(_ context.Context) error { return nil }
+func (f *fakeClient) RemoteDelete(_ context.Context, chatID string, targetTimestamp int64) error {
+	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: "delete:" + fmt.Sprint(targetTimestamp)})
+	return nil
+}
 func (f *fakeClient) SendReaction(_ context.Context, chatID, emoji, targetAuthor string, targetTimestamp int64, remove bool) error {
 	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: "reaction:" + emoji + ":" + fmt.Sprint(remove)})
 	return nil
@@ -435,6 +439,47 @@ func TestUploadThenSendAttachment(t *testing.T) {
 	msgs := st.MessagesFor("22222222-2222-2222-2222-222222222222")
 	if len(msgs) != 1 || len(msgs[0].Attachments) != 1 || msgs[0].Attachments[0].Filename != "pic.png" {
 		t.Fatalf("stored attachment missing: %+v", msgs)
+	}
+}
+
+func TestEditAndDelete(t *testing.T) {
+	cfg := &config.Config{Addr: "127.0.0.1:8080", CLICommand: []string{"flatpak", "run", "org.asamk.SignalCli"}, Account: "+12025550101", RPCAddr: "127.0.0.1:7584"}
+	st, err := store.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	st.Add([]signal.Message{{ChatID: "22222222-2222-2222-2222-222222222222", Author: "11111111-1111-1111-1111-111111111111", Text: "hi", Timestamp: now, Direction: "outgoing", Status: "sent"}})
+	h := New(cfg, &fakeClient{}, st).Handler()
+	post := func(path, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Host = "127.0.0.1:8080"
+		req.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := post("/api/edit", `{"chat_id":"22222222-2222-2222-2222-222222222222","timestamp":` + fmt.Sprint(now) + `,"text":"edited"}`); rec.Code != http.StatusOK {
+		t.Fatalf("edit: %d %s", rec.Code, rec.Body.String())
+	}
+	msgs := st.MessagesFor("22222222-2222-2222-2222-222222222222")
+	if len(msgs) != 1 || msgs[0].Text != "edited" || len(msgs[0].EditTimestamps) != 1 {
+		t.Fatalf("edit not applied: %+v", msgs)
+	}
+	if rec := post("/api/delete", `{"chat_id":"22222222-2222-2222-2222-222222222222","timestamp":` + fmt.Sprint(now) + `,"scope":"everyone"}`); rec.Code != http.StatusOK {
+		t.Fatalf("delete everyone: %d %s", rec.Code, rec.Body.String())
+	}
+	if !st.MessagesFor("22222222-2222-2222-2222-222222222222")[0].Deleted {
+		t.Fatal("delete for everyone must mark deleted")
+	}
+	// Delete-for-me removes locally.
+	st.Add([]signal.Message{{ChatID: "22222222-2222-2222-2222-222222222222", Author: "11111111-1111-1111-1111-111111111111", Text: "bye", Timestamp: now + 1, Direction: "outgoing", Status: "sent"}})
+	if rec := post("/api/delete", `{"chat_id":"22222222-2222-2222-2222-222222222222","timestamp":` + fmt.Sprint(now+1) + `,"scope":"me"}`); rec.Code != http.StatusOK {
+		t.Fatalf("delete me: %d %s", rec.Code, rec.Body.String())
+	}
+	if len(st.MessagesFor("22222222-2222-2222-2222-222222222222")) != 1 {
+		t.Fatal("delete for me must remove the message")
 	}
 }
 

@@ -119,6 +119,9 @@ body {
 .reaction-count { font-size: 0.8em; }
 .reaction-picker { position: absolute; bottom: -2rem; left: 0; display: flex; gap: 0.25rem; background: var(--bg); border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.3rem; z-index: 5; }
 .react-btn { right: 4.5rem; }
+.edit-btn { right: 8rem; }
+.delete-btn { right: 11.5rem; }
+.bubble-edited { font-size: 0.75em; opacity: 0.8; margin-left: 0.5rem; }
 #send-form { display: flex; gap: 0.5rem; padding: 1rem; border-top: 1px solid var(--border); }
 #send-text { flex: 1; padding: 0.4rem; border: 1px solid var(--border); border-radius: 0.25rem; background: var(--surface); color: var(--text); resize: none; }
 button { padding: 0.4rem; border: 1px solid var(--border); border-radius: 0.25rem; background: var(--surface); color: var(--text); cursor: pointer; }

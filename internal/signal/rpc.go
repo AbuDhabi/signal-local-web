@@ -248,6 +248,24 @@ func (d *DaemonClient) SendReaction(ctx context.Context, chatID, ownUUID, emoji,
 	return err
 }
 
+// RemoteDelete deletes one message for everyone (roadmap 4.8).
+func (d *DaemonClient) RemoteDelete(ctx context.Context, chatID, ownUUID string, targetTimestamp int64) error {
+	if targetTimestamp == 0 {
+		return fmt.Errorf("remoteDelete requires a target timestamp")
+	}
+	params := map[string]any{"targetTimestamp": targetTimestamp}
+	switch {
+	case IsGroupChat(chatID):
+		params["groupId"] = strings.TrimPrefix(chatID, "group:")
+	case ownUUID != "" && chatID == ownUUID:
+		params["noteToSelf"] = true
+	default:
+		params["recipient"] = []string{chatID}
+	}
+	_, err := d.call(ctx, "remoteDelete", params)
+	return err
+}
+
 // GetUserStatus looks up a phone number's UUID and registration
 // state via the daemon's `getUserStatus`.
 func (d *DaemonClient) GetUserStatus(ctx context.Context, number string) (UserStatus, error) {

@@ -83,6 +83,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/attachment", s.handleAttachment)
 	mux.HandleFunc("/api/upload", s.handleUpload)
 	mux.HandleFunc("/api/react", s.handleReact)
+	mux.HandleFunc("/api/edit", s.handleEdit)
+	mux.HandleFunc("/api/delete", s.handleDelete)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -871,6 +873,108 @@ func (s *Server) handleReact(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcast(req.ChatID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// editableWithin24h reports whether a message can still be edited
+// or deleted for everyone (roadmap 4.8).
+func editableWithin24h(timestamp int64) bool {
+	return time.Now().UnixMilli()-timestamp <= 24*60*60*1000
+}
+
+// handleEdit edits one of our own messages (roadmap 4.8).
+// editTimestamp is the timestamp of the latest version.
+func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		ChatID    string `json:"chat_id"`
+		Timestamp int64  `json:"timestamp"`
+		Text      string `json:"text"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if req.ChatID == "" || req.Timestamp == 0 || req.Text == "" || len(req.Text) > 64<<10 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id, timestamp and text (1-65536 bytes) are required"})
+		return
+	}
+	ownUUID, _ := s.client.OwnUUID(r.Context())
+	target, ok := s.store.Lookup(ownUUID, req.Timestamp)
+	if !ok || target.Direction != "outgoing" || target.Deleted {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "own message not found"})
+		return
+	}
+	if !editableWithin24h(target.Timestamp) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "message is older than 24 hours"})
+		return
+	}
+	latest := target.Timestamp
+	if len(target.EditTimestamps) > 0 {
+		latest = target.EditTimestamps[len(target.EditTimestamps)-1]
+	}
+	ts := s.nextSendTimestamp()
+	if err := s.client.SendMessage(r.Context(), req.ChatID, signal.SendRequest{
+		Text: req.Text, Timestamp: ts, EditTimestamp: latest,
+	}); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	target.Text = req.Text
+	target.EditTimestamps = append(target.EditTimestamps, ts)
+	if err := s.store.Update(target); err != nil {
+		log.Printf("store persist error: %v", err)
+	}
+	s.broadcast(req.ChatID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "edited"})
+}
+
+// handleDelete deletes a message: "everyone" via remoteDelete
+// (author-only), "me" locally only (roadmap 4.8).
+func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		ChatID    string `json:"chat_id"`
+		Timestamp int64  `json:"timestamp"`
+		Scope     string `json:"scope"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if req.ChatID == "" || req.Timestamp == 0 || (req.Scope != "everyone" && req.Scope != "me") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id, timestamp and scope (everyone|me) are required"})
+		return
+	}
+	ownUUID, _ := s.client.OwnUUID(r.Context())
+	target, ok := s.store.Lookup(ownUUID, req.Timestamp)
+	if !ok || target.Direction != "outgoing" || target.Deleted {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "own message not found"})
+		return
+	}
+	if req.Scope == "everyone" {
+		if !editableWithin24h(target.Timestamp) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "message is older than 24 hours"})
+			return
+		}
+		if err := s.client.RemoteDelete(r.Context(), req.ChatID, target.Timestamp); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		target.Deleted = true
+		if err := s.store.Update(target); err != nil {
+			log.Printf("store persist error: %v", err)
+		}
+	} else {
+		s.store.Remove(target.ID)
+	}
+	s.broadcast(req.ChatID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
 func parseInt(raw string) (int64, error) {
