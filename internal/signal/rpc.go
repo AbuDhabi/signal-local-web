@@ -219,6 +219,35 @@ func (d *DaemonClient) GetAttachment(ctx context.Context, id, chatID string) ([]
 	return base64.StdEncoding.DecodeString(res.Data)
 }
 
+// SendReaction sends a reaction (roadmap 4.7): one per person
+// per message; a new one replaces the old, remove removes it.
+func (d *DaemonClient) SendReaction(ctx context.Context, chatID, ownUUID, emoji, targetAuthor string, targetTimestamp int64, remove bool) error {
+	if targetTimestamp == 0 {
+		return fmt.Errorf("reaction requires a target timestamp")
+	}
+	params := map[string]any{
+		"targetAuthor": targetAuthor, "targetTimestamp": targetTimestamp,
+	}
+	if remove {
+		params["remove"] = true
+	} else {
+		if emoji == "" {
+			return fmt.Errorf("reaction requires an emoji")
+		}
+		params["emoji"] = emoji
+	}
+	switch {
+	case IsGroupChat(chatID):
+		params["groupId"] = strings.TrimPrefix(chatID, "group:")
+	case ownUUID != "" && chatID == ownUUID:
+		params["noteToSelf"] = true
+	default:
+		params["recipient"] = []string{chatID}
+	}
+	_, err := d.call(ctx, "sendReaction", params)
+	return err
+}
+
 // GetUserStatus looks up a phone number's UUID and registration
 // state via the daemon's `getUserStatus`.
 func (d *DaemonClient) GetUserStatus(ctx context.Context, number string) (UserStatus, error) {

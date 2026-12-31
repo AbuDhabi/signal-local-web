@@ -193,6 +193,19 @@ function renderMessages() {
     time.className = "bubble-time";
     time.textContent = timeLabel(m.timestamp);
     bubble.appendChild(time);
+    if (m.reactions && m.reactions.length) {
+      const counts = new Map();
+      for (const r of m.reactions) counts.set(r.emoji, (counts.get(r.emoji) || 0) + 1);
+      const row = document.createElement("div");
+      row.className = "reactions-row";
+      for (const [emoji, n] of counts) {
+        const span = document.createElement("span");
+        span.className = "reaction-count";
+        span.textContent = emoji + " " + n;
+        row.appendChild(span);
+      }
+      bubble.appendChild(row);
+    }
     if (!m.deleted) {
       const reply = document.createElement("button");
       reply.type = "button";
@@ -203,9 +216,61 @@ function renderMessages() {
         setReplyQuote({ author: m.author, id: m.timestamp, text: m.text });
       });
       bubble.appendChild(reply);
+      const react = document.createElement("button");
+      react.type = "button";
+      react.className = "bubble-action react-btn";
+      react.textContent = "React";
+      react.setAttribute("aria-label", "React to this message");
+      react.addEventListener("click", () => openReactionPicker(bubble, m));
+      bubble.appendChild(react);
     }
     container.appendChild(bubble);
   }
+}
+
+async function sendReaction(m, emoji, remove) {
+  try {
+    await postJSON("/api/react", { chat_id: m.chat_id, author: m.author, timestamp: m.timestamp, emoji, remove });
+    await loadMessages({ preserve: true });
+    await loadConversations();
+  } catch (err) { /* reaction stays as before */ }
+}
+
+function openReactionPicker(bubble, m) {
+  const old = bubble.querySelector(".reaction-picker");
+  if (old) { old.remove(); return; }
+  const picker = document.createElement("div");
+  picker.className = "reaction-picker";
+  const own = (m.reactions || []).find((r) => r.author === state.ownUUID);
+  for (const emoji of ["👍", "❤️", "😂", "😮", "😢", "👎"]) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = emoji;
+    b.setAttribute("aria-label", "React with " + emoji);
+    b.addEventListener("click", () => sendReaction(m, emoji, false));
+    picker.appendChild(b);
+  }
+  if (own) {
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.textContent = "Remove my reaction";
+    removeBtn.setAttribute("aria-label", "Remove my reaction");
+    removeBtn.addEventListener("click", () => sendReaction(m, "", true));
+    picker.appendChild(removeBtn);
+  }
+  const input = document.createElement("input");
+  input.type = "text";
+  input.placeholder = "Custom emoji…";
+  input.setAttribute("aria-label", "Custom emoji");
+  const send = document.createElement("button");
+  send.type = "button";
+  send.textContent = "Send";
+  send.setAttribute("aria-label", "Send custom reaction");
+  send.addEventListener("click", () => {
+    if (input.value.trim()) sendReaction(m, input.value.trim(), false);
+  });
+  picker.append(input, send);
+  bubble.appendChild(picker);
 }
 
 function scrollContainer() { return el("messages-scroll"); }

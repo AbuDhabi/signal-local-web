@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/typing", s.handleTyping)
 	mux.HandleFunc("/api/attachment", s.handleAttachment)
 	mux.HandleFunc("/api/upload", s.handleUpload)
+	mux.HandleFunc("/api/react", s.handleReact)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -820,6 +821,56 @@ func sanitizeFilename(name string) string {
 		return "download"
 	}
 	return out.String()
+}
+
+// handleReact sends a reaction (roadmap 4.7) and updates the
+// stored message locally (one reaction per person; a new one
+// replaces the old, remove removes it).
+func (s *Server) handleReact(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		ChatID    string `json:"chat_id"`
+		Author    string `json:"author"`
+		Timestamp int64  `json:"timestamp"`
+		Emoji     string `json:"emoji,omitempty"`
+		Remove    bool   `json:"remove"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if req.ChatID == "" || req.Author == "" || req.Timestamp == 0 || (!req.Remove && req.Emoji == "") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id, author, timestamp and emoji (unless remove) are required"})
+		return
+	}
+	ownUUID, _ := s.client.OwnUUID(r.Context())
+	target, ok := s.store.Lookup(req.Author, req.Timestamp)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "message not found"})
+		return
+	}
+	if err := s.client.SendReaction(r.Context(), req.ChatID, req.Emoji, req.Author, req.Timestamp, req.Remove); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	kept := make([]signal.ReactionEntry, 0, len(target.Reactions)+1)
+	for _, rentry := range target.Reactions {
+		if rentry.Author != ownUUID {
+			kept = append(kept, rentry)
+		}
+	}
+	if !req.Remove {
+		kept = append(kept, signal.ReactionEntry{Author: ownUUID, Emoji: req.Emoji})
+	}
+	target.Reactions = kept
+	if err := s.store.Update(target); err != nil {
+		log.Printf("store persist error: %v", err)
+	}
+	s.broadcast(req.ChatID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func parseInt(raw string) (int64, error) {

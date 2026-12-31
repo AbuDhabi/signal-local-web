@@ -33,6 +33,8 @@ type Client interface {
 	SendTyping(ctx context.Context, chatID string, stop bool) error
 	// GetAttachment fetches an attachment's bytes by id.
 	GetAttachment(ctx context.Context, id, chatID string) ([]byte, error)
+	// SendReaction sends (or removes) a reaction to a message.
+	SendReaction(ctx context.Context, chatID, emoji, targetAuthor string, targetTimestamp int64, remove bool) error
 	Devices(ctx context.Context) ([]Device, error)
 	Register(ctx context.Context, number, captcha string) error
 	Verify(ctx context.Context, pin string) error
@@ -155,6 +157,10 @@ func (c *ClientImpl) SendTyping(ctx context.Context, chatID string, stop bool) e
 }
 func (c *ClientImpl) GetAttachment(ctx context.Context, id, chatID string) ([]byte, error) {
 	return c.rpc.GetAttachment(ctx, id, chatID)
+}
+func (c *ClientImpl) SendReaction(ctx context.Context, chatID, emoji, targetAuthor string, targetTimestamp int64, remove bool) error {
+	ownUUID, _ := c.OwnUUID(ctx)
+	return c.rpc.SendReaction(ctx, chatID, ownUUID, emoji, targetAuthor, targetTimestamp, remove)
 }
 func (c *ClientImpl) Devices(ctx context.Context) ([]Device, error) {
 	return c.rpc.Devices(ctx)

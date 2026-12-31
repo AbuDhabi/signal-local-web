@@ -59,6 +59,10 @@ func (f *fakeClient) Groups(_ context.Context) ([]signal.Group, error) {
 	return []signal.Group{{ID: "g1", Name: "Fake Group"}}, nil
 }
 func (f *fakeClient) SendSyncRequest(_ context.Context) error { return nil }
+func (f *fakeClient) SendReaction(_ context.Context, chatID, emoji, targetAuthor string, targetTimestamp int64, remove bool) error {
+	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: "reaction:" + emoji + ":" + fmt.Sprint(remove)})
+	return nil
+}
 func (f *fakeClient) GetAttachment(_ context.Context, id, _ string) ([]byte, error) {
 	if id == "" {
 		return nil, fmt.Errorf("missing id")

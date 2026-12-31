@@ -38,6 +38,7 @@ export async function loadConversations() {
   let convs = [];
   try { convs = await (await api("/api/conversations")).json(); } catch (e) { return; }
   state.conversations = convs;
+  for (const c of convs) if (c.type === "self") state.ownUUID = c.chat_id;
   renderConversations();
 }
 

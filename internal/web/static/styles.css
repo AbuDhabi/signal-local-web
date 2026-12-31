@@ -115,6 +115,10 @@ body {
 .quote-clickable { cursor: pointer; }
 #reply-bar { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem 1rem; border-top: 1px solid var(--border); background: var(--surface); }
 #reply-bar[hidden] { display: none; }
+.reactions-row { display: flex; gap: 0.3rem; margin-top: 0.25rem; }
+.reaction-count { font-size: 0.8em; }
+.reaction-picker { position: absolute; bottom: -2rem; left: 0; display: flex; gap: 0.25rem; background: var(--bg); border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.3rem; z-index: 5; }
+.react-btn { right: 4.5rem; }
 #send-form { display: flex; gap: 0.5rem; padding: 1rem; border-top: 1px solid var(--border); }
 #send-text { flex: 1; padding: 0.4rem; border: 1px solid var(--border); border-radius: 0.25rem; background: var(--surface); color: var(--text); resize: none; }
 button { padding: 0.4rem; border: 1px solid var(--border); border-radius: 0.25rem; background: var(--surface); color: var(--text); cursor: pointer; }
