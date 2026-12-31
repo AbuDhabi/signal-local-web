@@ -172,7 +172,7 @@ func (c *ClientImpl) StartLink(name string) (string, string, error) {
 	if _, err := exec.LookPath(c.command[0]); err != nil {
 		return "", "", fmt.Errorf("%q not found in PATH", c.command[0])
 	}
-	args := append([]string{}, c.command...)
+	args := dieWithParentPrefix(c.command)
 	if c.dataDir != "" {
 		args = append(args, "--data-dir", c.dataDir)
 	}
@@ -408,6 +408,20 @@ func halfBlockQRToSVG(lines []string) string {
 	return b.String()
 }
 
+// dieWithParentPrefix copies command, inserting --die-with-parent
+// after `flatpak run` so the Flatpak wrapper kills the real
+// signal-cli process when this server exits — even on kill -9.
+// Non-flatpak invocations are returned unchanged.
+func dieWithParentPrefix(command []string) []string {
+	if len(command) >= 2 && command[0] == "flatpak" && command[1] == "run" {
+		out := make([]string, 0, len(command)+1)
+		out = append(out, command[0], command[1], "--die-with-parent")
+		out = append(out, command[2:]...)
+		return out
+	}
+	return append([]string{}, command...)
+}
+
 // StartDaemon runs `signal-cli -a <account> [--data-dir <dir>] daemon
 // --http <rpcAddr> --no-receive-stdout` and waits for /api/v1/check.
 // If the account is empty (setup phase) or starting is disabled, it is
@@ -431,7 +445,7 @@ func (c *ClientImpl) StartDaemon(ctx context.Context) error {
 		log.Printf("warning: %q not found in PATH; daemon not started", c.command[0])
 		return nil
 	}
-	args := append([]string{}, c.command...)
+	args := dieWithParentPrefix(c.command)
 	args = append(args, "-a", c.account)
 	if c.dataDir != "" {
 		args = append(args, "--data-dir", c.dataDir)

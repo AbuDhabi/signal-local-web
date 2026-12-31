@@ -143,6 +143,17 @@ func TestHalfBlockQRToSVG(t *testing.T) {
 	}
 }
 
+func TestDieWithParentPrefix(t *testing.T) {
+	got := dieWithParentPrefix([]string{"flatpak", "run", "org.asamk.SignalCli"})
+	want := "flatpak run --die-with-parent org.asamk.SignalCli"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("flatpak prefix: got %q, want %q", strings.Join(got, " "), want)
+	}
+	if got := dieWithParentPrefix([]string{"signal-cli"}); strings.Join(got, " ") != "signal-cli" {
+		t.Fatalf("plain binary should be unchanged, got %v", got)
+	}
+}
+
 func TestStartDaemonTimeout(t *testing.T) {
 	bin := writeFakeDaemon(t, "sleep")
 	c := NewClient([]string{bin}, "+12025550101", "", "127.0.0.1:7584", true, time.Second)
