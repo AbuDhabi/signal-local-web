@@ -1,6 +1,7 @@
 import { state } from "./state.js";
-import { api, el } from "./api.js";
+import { api, el, postJSON } from "./api.js";
 import { makeAvatar } from "./chatlist.js";
+import { loadConversations } from "./chatlist.js";
 
 const URL_RE = /(https?:\/\/[^\s]+)/g;
 
@@ -104,6 +105,21 @@ function renderMessages() {
         status.className = "bubble-status";
         status.textContent = m.status;
         bubble.appendChild(status);
+        if (m.status === "failed") {
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.className = "retry-btn";
+          retry.textContent = "Retry";
+          retry.setAttribute("aria-label", "Retry failed message");
+          retry.addEventListener("click", async () => {
+            try {
+              await postJSON("/api/retry", { chat_id: m.chat_id, timestamp: m.timestamp });
+              await loadMessages({ preserve: true });
+              await loadConversations();
+            } catch (err) { /* status stays failed */ }
+          });
+          bubble.appendChild(retry);
+        }
       }
     }
     const time = document.createElement("span");

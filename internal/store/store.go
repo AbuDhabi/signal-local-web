@@ -105,6 +105,29 @@ func (s *Store) Add(msgs []signal.Message) (int, error) {
 	return added, nil
 }
 
+// Remove deletes a message by ID (local-only delete, roadmap 4.8).
+// Returns true when a message was removed.
+func (s *Store) Remove(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i, ok := s.index[id]
+	if !ok || i >= len(s.messages) {
+		return false
+	}
+	s.messages = append(s.messages[:i], s.messages[i+1:]...)
+	// Rebuild the index after the shift.
+	s.index = map[string]int{}
+	for j, m := range s.messages {
+		if m.ID != "" {
+			s.index[m.ID] = j
+		}
+	}
+	if s.path != "" {
+		_ = s.persistLocked()
+	}
+	return true
+}
+
 // GetByID returns a stored message by its ID.
 func (s *Store) GetByID(id string) (signal.Message, bool) {
 	s.mu.Lock()

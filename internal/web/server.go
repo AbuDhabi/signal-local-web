@@ -72,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/contacts", s.handleContacts)
 	mux.HandleFunc("/api/user-status", s.handleUserStatus)
 	mux.HandleFunc("/api/read", s.handleRead)
+	mux.HandleFunc("/api/retry", s.handleRetry)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -622,6 +623,69 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 		s.broadcast(req.ChatID)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "read"})
+}
+
+// handleRetry resends a failed outgoing message (roadmap 4.2) with
+// a fresh timestamp, replacing the failed entry so the thread shows
+// one message.
+func (s *Server) handleRetry(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		ChatID    string `json:"chat_id"`
+		Timestamp int64  `json:"timestamp"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if req.ChatID == "" || req.Timestamp == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id and timestamp are required"})
+		return
+	}
+	var old signal.Message
+	found := false
+	for _, m := range s.store.MessagesFor(req.ChatID) {
+		if m.Direction == "outgoing" && m.Status == "failed" && m.Timestamp == req.Timestamp {
+			old = m
+			found = true
+			break
+		}
+	}
+	if !found {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no failed message with that timestamp"})
+		return
+	}
+	author := old.Author
+	if author == "" {
+		author, _ = s.client.OwnUUID(r.Context())
+	}
+	ts := s.nextSendTimestamp()
+	msg := signal.Message{
+		ID: signal.MessageID(author, ts), ChatID: req.ChatID, Author: author,
+		Text: old.Text, Timestamp: ts, Direction: "outgoing", Status: "sending",
+	}
+	if _, err := s.store.Add([]signal.Message{msg}); err != nil {
+		log.Printf("store persist error: %v", err)
+	}
+	s.store.Remove(old.ID)
+	if err := s.client.SendChat(r.Context(), req.ChatID, old.Text, msg.Timestamp); err != nil {
+		msg.Status = "failed"
+		if err := s.store.Update(msg); err != nil {
+			log.Printf("store persist error: %v", err)
+		}
+		s.broadcast(req.ChatID)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	msg.Status = "sent"
+	if err := s.store.Update(msg); err != nil {
+		log.Printf("store persist error: %v", err)
+	}
+	s.broadcast(req.ChatID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
 }
 
 func parseInt(raw string) (int64, error) {

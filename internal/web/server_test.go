@@ -323,6 +323,29 @@ func TestMarkReadSendsReceiptPerAuthor(t *testing.T) {
 	}
 }
 
+func TestRetryFailedMessage(t *testing.T) {
+	cfg := &config.Config{Addr: "127.0.0.1:8080", CLICommand: []string{"flatpak", "run", "org.asamk.SignalCli"}, Account: "+12025550101", RPCAddr: "127.0.0.1:7584"}
+	st, err := store.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Add([]signal.Message{{ChatID: "22222222-2222-2222-2222-222222222222", Author: "11111111-1111-1111-1111-111111111111", Text: "hi", Timestamp: 42, Direction: "outgoing", Status: "failed"}})
+	h := New(cfg, &fakeClient{}, st).Handler()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/retry", strings.NewReader(`{"chat_id":"22222222-2222-2222-2222-222222222222","timestamp":42}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("retry: %d %s", rec.Code, rec.Body.String())
+	}
+	msgs := st.MessagesFor("22222222-2222-2222-2222-222222222222")
+	if len(msgs) != 1 || msgs[0].Status != "sent" || msgs[0].Text != "hi" || msgs[0].Timestamp == 42 {
+		t.Fatalf("retry should replace the failed entry with a sent one: %+v", msgs)
+	}
+}
+
 func TestLinkEndpoints(t *testing.T) {
 	h := setup(t)
 	rec := httptest.NewRecorder()
