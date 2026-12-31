@@ -43,6 +43,10 @@ type Server struct {
 
 	runCtx     context.Context // set by Run; used to start daemon/events after setup
 	eventsOnce sync.Once
+
+	avatarMu   sync.Mutex
+	avatars    map[string][]byte // chat id -> avatar bytes (cached)
+	avatarMiss map[string]bool   // chats with no avatar (cached misses)
 }
 
 // broadcastEvent is one UI refresh hint: which chat changed
@@ -58,6 +62,7 @@ func New(cfg *config.Config, client signal.Client, st *store.Store) *Server {
 		cfg: cfg, client: client, store: st, subs: map[chan broadcastEvent]struct{}{},
 		contacts: map[string]signal.Contact{}, contactsByNo: map[string]signal.Contact{},
 		groups: map[string]signal.Group{},
+		avatars: map[string][]byte{}, avatarMiss: map[string]bool{},
 	}
 }
 
@@ -85,6 +90,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/react", s.handleReact)
 	mux.HandleFunc("/api/edit", s.handleEdit)
 	mux.HandleFunc("/api/delete", s.handleDelete)
+	mux.HandleFunc("/api/avatar", s.handleAvatar)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -994,6 +1000,55 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.broadcast(req.ChatID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+// handleAvatar serves a chat's avatar via getAvatar, cached
+// (roadmap 5.1). A missing avatar is a 404 so the UI keeps
+// the initials fallback.
+func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
+	chatID := r.URL.Query().Get("chat_id")
+	if chatID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id query parameter required"})
+		return
+	}
+	s.avatarMu.Lock()
+	data, ok := s.avatars[chatID]
+	missed := s.avatarMiss[chatID]
+	s.avatarMu.Unlock()
+	if !ok && !missed {
+		var err error
+		data, err = s.client.GetAvatar(r.Context(), chatID)
+		if err != nil || len(data) == 0 {
+			s.avatarMu.Lock()
+			s.avatarMiss[chatID] = true
+			s.avatarMu.Unlock()
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no avatar"})
+			return
+		}
+		s.avatarMu.Lock()
+		s.avatars[chatID] = data
+		s.avatarMu.Unlock()
+	}
+	if missed {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no avatar"})
+		return
+	}
+	w.Header().Set("Content-Type", sniffImageType(data))
+	w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+	w.Write(data)
+}
+
+func sniffImageType(data []byte) string {
+	if len(data) >= 8 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G' {
+		return "image/png"
+	}
+	if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 {
+		return "image/jpeg"
+	}
+	if len(data) >= 6 && string(data[:6]) == "GIF87a" || len(data) >= 6 && string(data[:6]) == "GIF89a" {
+		return "image/gif"
+	}
+	return "application/octet-stream"
 }
 
 func parseInt(raw string) (int64, error) {

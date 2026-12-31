@@ -266,6 +266,32 @@ func (d *DaemonClient) RemoteDelete(ctx context.Context, chatID, ownUUID string,
 	return err
 }
 
+// GetAvatar fetches a chat's avatar (roadmap 5.1) via the
+// daemon's getAvatar, returning the decoded bytes ({data}).
+// Groups use groupId; direct chats use contact.
+func (d *DaemonClient) GetAvatar(ctx context.Context, chatID string) ([]byte, error) {
+	if chatID == "" {
+		return nil, fmt.Errorf("chat id must not be empty")
+	}
+	var params map[string]any
+	if IsGroupChat(chatID) {
+		params = map[string]any{"groupId": strings.TrimPrefix(chatID, "group:")}
+	} else {
+		params = map[string]any{"contact": chatID}
+	}
+	raw, err := d.call(ctx, "getAvatar", params)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Data string `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, fmt.Errorf("unparseable getAvatar result: %w", err)
+	}
+	return base64.StdEncoding.DecodeString(res.Data)
+}
+
 // GetUserStatus looks up a phone number's UUID and registration
 // state via the daemon's `getUserStatus`.
 func (d *DaemonClient) GetUserStatus(ctx context.Context, number string) (UserStatus, error) {

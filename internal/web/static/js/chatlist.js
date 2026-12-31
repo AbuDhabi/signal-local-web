@@ -56,6 +56,7 @@ export function renderConversations() {
     if (q && !hay.includes(q)) continue;
     const li = document.createElement("li");
     li.className = "chat-row" + (c.chat_id === state.selectedChat ? " selected" : "");
+    li.dataset.chatId = c.chat_id;
     li.setAttribute("role", "button");
     li.tabIndex = 0;
     li.appendChild(makeAvatar(c.name, c.chat_id));
@@ -90,6 +91,27 @@ export function renderConversations() {
     list.appendChild(li);
   }
   if (list.parentElement) list.parentElement.scrollTop = scrollTop;
+  loadAvatars(list);
+}
+
+// Replace initials with a real avatar when the daemon has one
+// (roadmap 5.1); failures keep the initials fallback.
+async function loadAvatars(list) {
+  for (const li of list.querySelectorAll(".chat-row")) {
+    const chatID = li.dataset.chatId;
+    const avatarEl = li.querySelector(".avatar");
+    if (!chatID || !avatarEl) continue;
+    try {
+      const res = await api("/api/avatar?chat_id=" + encodeURIComponent(chatID));
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      const img = document.createElement("img");
+      img.src = URL.createObjectURL(blob);
+      img.alt = "";
+      img.className = "avatar avatar-img";
+      avatarEl.replaceWith(img);
+    } catch (e) { /* initials fallback */ }
+  }
 }
 
 let selectChatFn = null;

@@ -59,6 +59,12 @@ func (f *fakeClient) Groups(_ context.Context) ([]signal.Group, error) {
 	return []signal.Group{{ID: "g1", Name: "Fake Group"}}, nil
 }
 func (f *fakeClient) SendSyncRequest(_ context.Context) error { return nil }
+func (f *fakeClient) GetAvatar(_ context.Context, chatID string) ([]byte, error) {
+	if chatID == "22222222-2222-2222-2222-222222222222" {
+		return []byte{0x89, 'P', 'N', 'G', 0, 0, 0, 0}, nil
+	}
+	return nil, fmt.Errorf("no avatar")
+}
 func (f *fakeClient) RemoteDelete(_ context.Context, chatID string, targetTimestamp int64) error {
 	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: "delete:" + fmt.Sprint(targetTimestamp)})
 	return nil
@@ -480,6 +486,25 @@ func TestEditAndDelete(t *testing.T) {
 	}
 	if len(st.MessagesFor("22222222-2222-2222-2222-222222222222")) != 1 {
 		t.Fatal("delete for me must remove the message")
+	}
+}
+
+func TestAvatarCached(t *testing.T) {
+	h := setup(t)
+	get := func(id string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/avatar?chat_id=" + id, nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Host = "127.0.0.1:8080"
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := get("22222222-2222-2222-2222-222222222222")
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("avatar: %d %v", rec.Code, rec.Header())
+	}
+	if rec := get("33333333-3333-3333-3333-333333333333"); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing avatar should be 404, got %d", rec.Code)
 	}
 }
 

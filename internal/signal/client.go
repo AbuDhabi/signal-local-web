@@ -37,6 +37,8 @@ type Client interface {
 	SendReaction(ctx context.Context, chatID, emoji, targetAuthor string, targetTimestamp int64, remove bool) error
 	// RemoteDelete deletes a message for everyone.
 	RemoteDelete(ctx context.Context, chatID string, targetTimestamp int64) error
+	// GetAvatar fetches a chat's avatar bytes.
+	GetAvatar(ctx context.Context, chatID string) ([]byte, error)
 	Devices(ctx context.Context) ([]Device, error)
 	Register(ctx context.Context, number, captcha string) error
 	Verify(ctx context.Context, pin string) error
@@ -167,6 +169,9 @@ func (c *ClientImpl) SendReaction(ctx context.Context, chatID, emoji, targetAuth
 func (c *ClientImpl) RemoteDelete(ctx context.Context, chatID string, targetTimestamp int64) error {
 	ownUUID, _ := c.OwnUUID(ctx)
 	return c.rpc.RemoteDelete(ctx, chatID, ownUUID, targetTimestamp)
+}
+func (c *ClientImpl) GetAvatar(ctx context.Context, chatID string) ([]byte, error) {
+	return c.rpc.GetAvatar(ctx, chatID)
 }
 func (c *ClientImpl) Devices(ctx context.Context) ([]Device, error) {
 	return c.rpc.Devices(ctx)

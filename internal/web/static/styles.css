@@ -67,6 +67,7 @@ body {
 }
 .chat-row.selected { border-color: var(--accent); background: var(--surface); }
 .chat-row:focus-visible { outline: 2px solid var(--accent); }
+.avatar-img { flex: 0 0 2.2rem; width: 2.2rem; height: 2.2rem; border-radius: 50%; object-fit: cover; }
 .avatar {
   flex: 0 0 2.2rem; width: 2.2rem; height: 2.2rem; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
