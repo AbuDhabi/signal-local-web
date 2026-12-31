@@ -27,12 +27,22 @@ type Server struct {
 	mu   sync.Mutex
 	subs map[chan string]struct{}
 
+	contactsMu  sync.Mutex
+	contacts    map[string]signal.Contact // by UUID
+	contactsByNo map[string]signal.Contact // by phone number
+	groups      map[string]signal.Group   // by group id (no "group:" prefix)
+	syncRequested bool // sendSyncRequest sent once when contacts came back empty
+
 	runCtx     context.Context // set by Run; used to start daemon/events after setup
 	eventsOnce sync.Once
 }
 
 func New(cfg *config.Config, client signal.Client, st *store.Store) *Server {
-	return &Server{cfg: cfg, client: client, store: st, subs: map[chan string]struct{}{}}
+	return &Server{
+		cfg: cfg, client: client, store: st, subs: map[chan string]struct{}{},
+		contacts: map[string]signal.Contact{}, contactsByNo: map[string]signal.Contact{},
+		groups: map[string]signal.Group{},
+	}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -76,6 +86,7 @@ func (s *Server) startEvents() {
 	}
 	s.eventsOnce.Do(func() {
 		go func() {
+			s.loadContactsGroups(s.runCtx)
 			if err := s.client.SubscribeEvents(s.runCtx, func(env signal.Envelope) {
 				ownUUID, _ := s.client.OwnUUID(s.runCtx)
 				result, err := s.store.ApplyEnvelope(env, ownUUID)
@@ -85,7 +96,10 @@ func (s *Server) startEvents() {
 				if result.Changed {
 					s.broadcast("message")
 				}
-				// ReloadContacts / ReloadGroups are wired in 2.5.
+				if result.ReloadContacts || result.ReloadGroups ||
+					(env.SourceUUID != "" && env.SourceUUID != ownUUID && !s.hasContact(env.SourceUUID)) {
+					go s.loadContactsGroups(s.runCtx)
+				}
 			}); err != nil && s.runCtx.Err() == nil {
 				log.Printf("events feed stopped: %v", err)
 			}
@@ -108,6 +122,74 @@ func (s *Server) activateAccount(account string) {
 		_ = s.client.StartDaemon(s.runCtx)
 		s.startEvents()
 	}
+}
+
+// loadContactsGroups refreshes the contacts/groups cache from
+// the daemon. If contacts come back empty, sendSyncRequest is
+// called once (the phone then sends them, triggering a reload).
+// Errors are logged, never fatal: the chat list still works
+// with UUIDs as names.
+func (s *Server) loadContactsGroups(ctx context.Context) {
+	contacts, err := s.client.Contacts(ctx, true)
+	if err != nil {
+		log.Printf("load contacts: %v", err)
+		return
+	}
+	groups, err := s.client.Groups(ctx)
+	if err != nil {
+		log.Printf("load groups: %v", err)
+	}
+	s.contactsMu.Lock()
+	s.contacts = map[string]signal.Contact{}
+	s.contactsByNo = map[string]signal.Contact{}
+	for _, c := range contacts {
+		if c.UUID != "" {
+			s.contacts[c.UUID] = c
+		}
+		if c.Number != "" {
+			s.contactsByNo[c.Number] = c
+		}
+	}
+	s.groups = map[string]signal.Group{}
+	for _, g := range groups {
+		if g.ID != "" {
+			s.groups[g.ID] = g
+		}
+	}
+	needSync := len(contacts) == 0 && !s.syncRequested
+	if needSync {
+		s.syncRequested = true
+	}
+	s.contactsMu.Unlock()
+	if needSync {
+		if err := s.client.SendSyncRequest(ctx); err != nil {
+			log.Printf("sendSyncRequest: %v", err)
+		}
+	}
+}
+
+func (s *Server) hasContact(uuid string) bool {
+	s.contactsMu.Lock()
+	defer s.contactsMu.Unlock()
+	_, ok := s.contacts[uuid]
+	return ok
+}
+
+func (s *Server) lookupContact(chatID string) (signal.Contact, bool) {
+	s.contactsMu.Lock()
+	defer s.contactsMu.Unlock()
+	if c, ok := s.contacts[chatID]; ok {
+		return c, true
+	}
+	c, ok := s.contactsByNo[chatID]
+	return c, ok
+}
+
+func (s *Server) lookupGroup(groupID string) (signal.Group, bool) {
+	s.contactsMu.Lock()
+	defer s.contactsMu.Unlock()
+	g, ok := s.groups[groupID]
+	return g, ok
 }
 
 func (s *Server) broadcast(event string) {
@@ -343,8 +425,37 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, devs)
 }
 
-func (s *Server) handleConversations(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, s.store.Conversations())
+func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request) {
+	// Load contacts/groups lazily when the daemon is up but the
+	// cache is still empty (e.g. the daemon came up after
+	// startEvents tried).
+	s.contactsMu.Lock()
+	empty := len(s.contacts) == 0 && len(s.groups) == 0
+	s.contactsMu.Unlock()
+	if empty && s.client.Available() {
+		s.loadContactsGroups(r.Context())
+	}
+	ownUUID, _ := s.client.OwnUUID(r.Context())
+	convs := s.store.Conversations()
+	for i := range convs {
+		c := &convs[i]
+		switch {
+		case signal.IsGroupChat(c.ChatID):
+			c.Type = "group"
+			if g, ok := s.lookupGroup(strings.TrimPrefix(c.ChatID, "group:")); ok && g.Name != "" {
+				c.Name = g.Name
+			}
+		case ownUUID != "" && c.ChatID == ownUUID:
+			c.Type = "self"
+			c.Name = "Note to Self"
+		default:
+			c.Type = "direct"
+			if contact, ok := s.lookupContact(c.ChatID); ok {
+				c.Name = signal.DisplayName(contact)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, convs)
 }
 
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {

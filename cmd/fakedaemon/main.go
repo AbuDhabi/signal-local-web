@@ -234,7 +234,7 @@ var knownUUIDs = map[string]string{
 
 const cannedContacts = `[{"number":"+12025550102","uuid":"22222222-2222-2222-2222-222222222222","name":"Alice Fake","nickName":"Alice","profile":{"givenName":"Alice","familyName":"Fake","about":"Fake contact"}},{"number":"+12025550103","uuid":"33333333-3333-3333-3333-333333333333","name":"Bob Fake","nickName":"Bob","profile":{"givenName":"Bob","familyName":"Fake","about":"Fake contact"}}]`
 
-const cannedGroups = `[{"id":"Pmpi+EfPWmsxiomLe9Nx2XF9HOE483p6iKiFj65iMwI=","name":"Fake Group","description":"Fake group","isMember":true,"isBlocked":false,"members":["+12025550101","+12025550102"],"pendingMembers":[],"requestingMembers":[],"admins":["+12025550101"]}]`
+const cannedGroups = `[{"id":"Pmpi+EfPWmsxiomLe9Nx2XF9HOE483p6iKiFj65iMwI=","name":"Fake Group","description":"Fake group","isMember":true,"isBlocked":false,"members":[{"number":"+12025550101","uuid":"11111111-1111-1111-1111-111111111111","isAdmin":true},{"number":"+12025550102","uuid":"22222222-2222-2222-2222-222222222222","isAdmin":false}],"pendingMembers":[],"requestingMembers":[],"admins":[{"number":"+12025550101","uuid":"11111111-1111-1111-1111-111111111111"}]}]`
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:7590", "bind address (loopback only)")

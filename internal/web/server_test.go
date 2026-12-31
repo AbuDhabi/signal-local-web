@@ -28,6 +28,16 @@ func (f *fakeClient) SendChat(_ context.Context, chatID, text string, _ int64) e
 func (f *fakeClient) OwnUUID(_ context.Context) (string, error) {
 	return "11111111-1111-1111-1111-111111111111", nil
 }
+func (f *fakeClient) Contacts(_ context.Context, _ bool) ([]signal.Contact, error) {
+	return []signal.Contact{
+		{Number: "+12025550102", UUID: "22222222-2222-2222-2222-222222222222", Name: "Alice Fake", NickName: "Alice"},
+		{Number: "+12025550103", UUID: "33333333-3333-3333-3333-333333333333", Name: "Bob Fake", NickName: "Bob"},
+	}, nil
+}
+func (f *fakeClient) Groups(_ context.Context) ([]signal.Group, error) {
+	return []signal.Group{{ID: "g1", Name: "Fake Group"}}, nil
+}
+func (f *fakeClient) SendSyncRequest(_ context.Context) error { return nil }
 func (f *fakeClient) Register(_ context.Context, number, _ string) error {
 	f.registered = number
 	return nil
@@ -91,6 +101,42 @@ func TestHealthAndSend(t *testing.T) {
 	}
 	if len(msgs) != 1 || msgs[0].Text != "hi" || msgs[0].ChatID != "22222222-2222-2222-2222-222222222222" {
 		t.Fatalf("expected sent message recorded, got %+v", msgs)
+	}
+}
+
+func TestConversationsEnriched(t *testing.T) {
+	cfg := &config.Config{Addr: "127.0.0.1:8080", CLICommand: []string{"flatpak", "run", "org.asamk.SignalCli"}, Account: "+12025550101", RPCAddr: "127.0.0.1:7584"}
+	st, err := store.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Add([]signal.Message{
+		{ChatID: "22222222-2222-2222-2222-222222222222", Author: "22222222-2222-2222-2222-222222222222", Text: "hi", Timestamp: 1, Direction: "incoming", Status: "received"},
+		{ChatID: "group:g1", Author: "22222222-2222-2222-2222-222222222222", Text: "group", Timestamp: 2, Direction: "incoming", Status: "received"},
+		{ChatID: "11111111-1111-1111-1111-111111111111", Author: "11111111-1111-1111-1111-111111111111", Text: "note", Timestamp: 3, Direction: "outgoing", Status: "sent"},
+	})
+	h := New(cfg, &fakeClient{}, st).Handler()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/conversations", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	h.ServeHTTP(rec, req)
+	var convs []signal.Conversation
+	if err := json.NewDecoder(rec.Body).Decode(&convs); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	byID := map[string]signal.Conversation{}
+	for _, c := range convs {
+		byID[c.ChatID] = c
+	}
+	if byID["22222222-2222-2222-2222-222222222222"].Name != "Alice" || byID["22222222-2222-2222-2222-222222222222"].Type != "direct" {
+		t.Fatalf("direct chat not enriched: %+v", byID)
+	}
+	if byID["group:g1"].Name != "Fake Group" || byID["group:g1"].Type != "group" {
+		t.Fatalf("group chat not enriched: %+v", byID)
+	}
+	if byID["11111111-1111-1111-1111-111111111111"].Name != "Note to Self" || byID["11111111-1111-1111-1111-111111111111"].Type != "self" {
+		t.Fatalf("own chat must be Note to Self: %+v", byID)
 	}
 }
 

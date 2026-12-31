@@ -33,6 +33,12 @@ func mockDaemon(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{"timestamp":1700000000000},"id":"signal-local-web"}`))
 		case "listDevices":
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":[{"id":1,"name":"cli","createdTimestamp":1700000000000,"lastSeenTimestamp":1700000000000}],"id":"signal-local-web"}`))
+		case "listContacts":
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":[{"number":"+12025550102","uuid":"22222222-2222-2222-2222-222222222222","nickName":"Alice","name":"Alice Fake","profile":{"givenName":"Alice","familyName":"Fake"}}],"id":"signal-local-web"}`))
+		case "listGroups":
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":[{"id":"g1","name":"Fake Group","description":"Fake","isMember":true,"members":[{"number":"+12025550102","uuid":"22222222-2222-2222-2222-222222222222","isAdmin":false}]}],"id":"signal-local-web"}`))
+		case "getUserStatus":
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{"uuid":"11111111-1111-1111-1111-111111111111","isRegistered":true},"id":"signal-local-web"}`))
 		default:
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","error":{"code":-32600,"message":"unknown method"},"id":"signal-local-web"}`))
 		}
@@ -99,6 +105,24 @@ func TestSendChatAddressing(t *testing.T) {
 		if !strings.Contains(lastParams, tc.want) || !strings.Contains(lastParams, `"timestamp":123`) {
 			t.Fatalf("chat %s: params %s missing %s / timestamp", tc.chat, lastParams, tc.want)
 		}
+	}
+}
+
+func TestDaemonContactsGroupsAndUserStatus(t *testing.T) {
+	srv := mockDaemon(t)
+	defer srv.Close()
+	d := NewDaemonClient(strings.TrimPrefix(srv.URL, "http://"), 5*time.Second)
+	contacts, err := d.ListContacts(context.Background(), true)
+	if err != nil || len(contacts) != 1 || contacts[0].UUID != "22222222-2222-2222-2222-222222222222" || DisplayName(contacts[0]) != "Alice" {
+		t.Fatalf("ListContacts: %+v %v", contacts, err)
+	}
+	groups, err := d.ListGroups(context.Background())
+	if err != nil || len(groups) != 1 || groups[0].ID != "g1" || groups[0].Name != "Fake Group" || len(groups[0].Members) != 1 {
+		t.Fatalf("ListGroups: %+v %v", groups, err)
+	}
+	st, err := d.GetUserStatus(context.Background(), "+12025550101")
+	if err != nil || st.UUID != "11111111-1111-1111-1111-111111111111" || !st.IsRegistered {
+		t.Fatalf("GetUserStatus: %+v %v", st, err)
 	}
 }
 

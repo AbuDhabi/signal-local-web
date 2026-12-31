@@ -80,6 +80,44 @@ func (d *DaemonClient) SendChat(ctx context.Context, chatID, ownUUID, text strin
 	return err
 }
 
+// ListContacts returns the daemon's `listContacts` result.
+// allRecipients includes people known only from groups.
+func (d *DaemonClient) ListContacts(ctx context.Context, allRecipients bool) ([]Contact, error) {
+	var params map[string]any
+	if allRecipients {
+		params = map[string]any{"allRecipients": true}
+	}
+	raw, err := d.call(ctx, "listContacts", params)
+	if err != nil {
+		return nil, err
+	}
+	var contacts []Contact
+	if err := json.Unmarshal(raw, &contacts); err != nil {
+		return nil, fmt.Errorf("unparseable listContacts result: %w", err)
+	}
+	return contacts, nil
+}
+
+// ListGroups returns the daemon's `listGroups` result.
+func (d *DaemonClient) ListGroups(ctx context.Context) ([]Group, error) {
+	raw, err := d.call(ctx, "listGroups", nil)
+	if err != nil {
+		return nil, err
+	}
+	var groups []Group
+	if err := json.Unmarshal(raw, &groups); err != nil {
+		return nil, fmt.Errorf("unparseable listGroups result: %w", err)
+	}
+	return groups, nil
+}
+
+// SendSyncRequest asks the phone for contacts and groups (used
+// once when listContacts comes back empty).
+func (d *DaemonClient) SendSyncRequest(ctx context.Context) error {
+	_, err := d.call(ctx, "sendSyncRequest", nil)
+	return err
+}
+
 // GetUserStatus looks up a phone number's UUID and registration
 // state via the daemon's `getUserStatus`.
 func (d *DaemonClient) GetUserStatus(ctx context.Context, number string) (UserStatus, error) {
