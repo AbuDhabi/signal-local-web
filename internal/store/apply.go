@@ -104,6 +104,20 @@ func (s *Store) ApplyEnvelope(env signal.Envelope, ownUUID string) (ApplyResult,
 		changed, err := s.applyReceipt(env.Receipt)
 		result.Changed = changed
 		return result, err
+	case len(env.CallMessage) > 0:
+		// Calls are not handled: store a placeholder so the
+		// message is never dropped silently (roadmap 4.11).
+		author := envelopeAuthor(env)
+		if author == "" {
+			return result, nil
+		}
+		result.ChatID = author
+		added, err := s.Add([]signal.Message{
+			{ID: signal.MessageID(author, env.Timestamp), ChatID: author, Author: author,
+				Text: "Call", Timestamp: env.Timestamp, Direction: "incoming", Status: "received"},
+		})
+		result.Changed = added > 0
+		return result, err
 	}
 	// Typing and other kinds are not stored.
 	return result, nil
@@ -186,14 +200,27 @@ func (s *Store) applyDataMessage(dm *signal.DataMessage, author, chatID, directi
 	if dm.GroupInfo != nil && dm.GroupInfo.Type == "UPDATE" && dm.Message == "" && len(dm.Attachments) == 0 {
 		return false, nil
 	}
-	if dm.Message == "" && len(dm.Attachments) == 0 && dm.Sticker == nil && dm.Quote == nil {
+	if dm.Message == "" && len(dm.Attachments) == 0 && dm.Sticker == nil && dm.Quote == nil && len(dm.Contacts) == 0 {
 		return false, nil
+	}
+	// Placeholders for content we cannot render (roadmap 4.11):
+	// stickers, shared contacts, view-once media.
+	text := dm.Message
+	if text == "" && dm.Sticker != nil {
+		text = "Sticker"
+	}
+	if text == "" && len(dm.Contacts) > 0 {
+		text = "Shared contact"
+	}
+	if text == "" && dm.ViewOnce {
+		text = "View-once message"
 	}
 	m := signal.Message{
 		ID:             signal.MessageID(author, dm.Timestamp),
 		ChatID:        chatID,
 		Author:        author,
-		Text:          dm.Message,
+		Text:          text,
+		Sticker:       dm.Sticker,
 		Timestamp:     dm.Timestamp,
 		Direction:     direction,
 		Status:        "received",

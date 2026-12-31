@@ -36,6 +36,9 @@ type Message struct {
 	// frontend (roadmap 4.10).
 	Mentions   []Mention   `json:"mentions,omitempty"`
 	TextStyles []TextStyle `json:"text_styles,omitempty"`
+	// Sticker, when present, renders as a "Sticker" placeholder
+	// (roadmap 4.11).
+	Sticker    *Sticker `json:"sticker,omitempty"`
 }
 
 // ReactionEntry is one active reaction on a stored message.

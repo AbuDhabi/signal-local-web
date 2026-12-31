@@ -175,6 +175,29 @@ func TestApplyReactionAndDelete(t *testing.T) {
 	}
 }
 
+func TestApplyPlaceholders(t *testing.T) {
+	s, _ := New("")
+	// Sticker: stored as a placeholder, not dropped.
+	res, _ := s.ApplyEnvelope(signal.Envelope{SourceUUID: aliceUUID, Timestamp: 100, DataMessage: &signal.DataMessage{
+		Timestamp: 100, Sticker: &signal.Sticker{PackID: "p1", StickerID: 1},
+	}}, ownUUID)
+	if !res.Changed || s.MessagesFor(aliceUUID)[0].Text != "Sticker" {
+		t.Fatalf("sticker placeholder: %+v", res)
+	}
+	// Shared contact: placeholder.
+	res, _ = s.ApplyEnvelope(signal.Envelope{SourceUUID: aliceUUID, Timestamp: 101, DataMessage: &signal.DataMessage{
+		Timestamp: 101, Contacts: []signal.SharedContact{{}},
+	}}, ownUUID)
+	if !res.Changed || s.MessagesFor(aliceUUID)[1].Text != "Shared contact" {
+		t.Fatalf("shared contact placeholder: %+v", res)
+	}
+	// Call envelope: placeholder, never dropped.
+	res, _ = s.ApplyEnvelope(signal.Envelope{SourceUUID: bobUUID, Timestamp: 102, CallMessage: []byte(`{}`)}, ownUUID)
+	if !res.Changed || s.MessagesFor(bobUUID)[0].Text != "Call" {
+		t.Fatalf("call placeholder: %+v", res)
+	}
+}
+
 func TestApplyFormattingRanges(t *testing.T) {
 	s, _ := New("")
 	env := signal.Envelope{SourceUUID: aliceUUID, Timestamp: 100, DataMessage: &signal.DataMessage{
