@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -60,6 +61,53 @@ func TestDaemonSendAndDevices(t *testing.T) {
 	}
 	if len(devs) != 1 || devs[0].ID != 1 || devs[0].Name != "cli" {
 		t.Fatalf("unexpected devices: %+v", devs)
+	}
+}
+
+// TestSubscribeEventsSendsLastEventIDZero checks that the first
+// events connection sends Last-Event-ID "0" (so the daemon replays
+// kept events) and that a delivered message reaches the handler.
+func TestSubscribeEventsSendsLastEventIDZero(t *testing.T) {
+	var firstLastEventID string
+	var mu sync.Mutex
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/events", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		if firstLastEventID == "" {
+			firstLastEventID = r.Header.Get("Last-Event-ID")
+		}
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("id:1-1\nevent:receive\ndata:{\"account\":\"+12025550101\",\"envelope\":{\"sourceNumber\":\"+12025550102\",\"timestamp\":1700000000000,\"dataMessage\":{\"timestamp\":1700000000000,\"message\":\"hello\"}}}\n\n"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	d := NewDaemonClient(strings.TrimPrefix(srv.URL, "http://"), 5*time.Second)
+	got := make(chan Message, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- d.SubscribeEvents(ctx, func(m Message) { got <- m }) }()
+	select {
+	case m := <-got:
+		if m.Text != "hello" || m.Sender != "+12025550102" {
+			t.Fatalf("unexpected message: %+v", m)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no message delivered")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected ctx error on cancel")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SubscribeEvents did not stop after cancel")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if firstLastEventID != "0" {
+		t.Fatalf("first Last-Event-ID should be %q, got %q", "0", firstLastEventID)
 	}
 }
 

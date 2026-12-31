@@ -20,14 +20,23 @@ import (
 type DaemonClient struct {
 	baseURL string
 	http    *http.Client
+	// stream has no overall timeout: the SSE connection must stay
+	// open for minutes (the RPC timeout would cut it). Context
+	// cancellation is what ends it.
+	stream *http.Client
 }
 
 func NewDaemonClient(rpcAddr string, timeout time.Duration) *DaemonClient {
 	return &DaemonClient{
 		baseURL: "http://" + rpcAddr,
 		http:    &http.Client{Timeout: timeout},
+		stream:  &http.Client{},
 	}
 }
+
+// eventsIdleTimeout: the daemon sends a keep-alive every 15s, so a
+// stream silent for this long is treated as dead and reconnected.
+const eventsIdleTimeout = 60 * time.Second
 
 // Available reports whether the daemon answers /api/v1/check.
 func (d *DaemonClient) Available() bool {
@@ -123,7 +132,10 @@ func (d *DaemonClient) call(ctx context.Context, method string, params map[strin
 // forwards each incoming text message to handler. It reconnects (with a
 // Last-Event-ID, so the daemon replays missed events) until ctx ends.
 func (d *DaemonClient) SubscribeEvents(ctx context.Context, handler func(Message)) error {
-	var lastEventID string
+	// Start with "0" so the first connection replays everything the
+	// daemon kept (an unknown id replays all kept events); every
+	// connection sends a Last-Event-ID so gaps are replayed.
+	lastEventID := "0"
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -152,7 +164,7 @@ func (d *DaemonClient) streamEvents(ctx context.Context, lastEventID string, han
 	if lastEventID != "" {
 		req.Header.Set("Last-Event-ID", lastEventID)
 	}
-	resp, err := d.http.Do(req)
+	resp, err := d.stream.Do(req)
 	if err != nil {
 		return err
 	}
@@ -160,8 +172,26 @@ func (d *DaemonClient) streamEvents(ctx context.Context, lastEventID string, han
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("events endpoint returned %s", resp.Status)
 	}
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	// Read lines in a goroutine so the main loop can give up after
+	// eventsIdleTimeout of silence (keep-alives reset the timer).
+	type lineResult struct {
+		line string
+		err  error
+	}
+	lines := make(chan lineResult, 8)
+	go func() {
+		reader := bufio.NewReader(resp.Body)
+		for {
+			line, err := reader.ReadString('\n')
+			if line != "" {
+				lines <- lineResult{line: line}
+			}
+			if err != nil {
+				lines <- lineResult{err: err}
+				return
+			}
+		}
+	}()
 	var dataLines []string
 	flush := func() {
 		if len(dataLines) == 0 {
@@ -172,25 +202,39 @@ func (d *DaemonClient) streamEvents(ctx context.Context, lastEventID string, han
 		}
 		dataLines = nil
 	}
-	for scanner.Scan() {
-		line := scanner.Text()
-		switch {
-		case line == "":
+	timer := time.NewTimer(eventsIdleTimeout)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
 			flush()
-		case strings.HasPrefix(line, "id:"):
-			*seenID = strings.TrimSpace(line[3:])
-		case strings.HasPrefix(line, "data:"):
-			dataLines = append(dataLines, strings.TrimSpace(line[5:]))
-		case strings.HasPrefix(line, "data"):
-			dataLines = append(dataLines, "")
+			return ctx.Err()
+		case <-timer.C:
+			flush()
+			return fmt.Errorf("events stream idle for %s", eventsIdleTimeout)
+		case res := <-lines:
+			if res.err != nil {
+				flush()
+				return res.err
+			}
+			if !timer.Reset(eventsIdleTimeout) {
+				// Timer already fired; the select will take the
+				// timeout branch on the next iteration.
+			}
+			line := strings.TrimRight(res.line, "\r\n")
+			switch {
+			case line == "":
+				flush()
+			case strings.HasPrefix(line, "id:"):
+				*seenID = strings.TrimSpace(line[3:])
+			case strings.HasPrefix(line, "data:"):
+				dataLines = append(dataLines, strings.TrimSpace(line[5:]))
+			case strings.HasPrefix(line, "data"):
+				dataLines = append(dataLines, "")
+			}
+			// event:, : (keep-alive) and other fields are ignored.
 		}
-		// event:, : (keep-alive) and other fields are ignored.
 	}
-	flush()
-	if err := scanner.Err(); err != nil {
-		return err
-	}
-	return fmt.Errorf("events stream ended")
 }
 
 // parseSSEData decodes one daemon event. The daemon writes
