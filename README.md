@@ -32,46 +32,55 @@ The Go server:
 ## Prerequisites
 
 1. `signal-cli` installed via Flatpak (`org.asamk.SignalCli` 0.14.11).
-   The server defaults to `flatpak run org.asamk.SignalCli signal-cli`;
-   override with `SIGNAL_CLI_CMD` (or `SIGNAL_CLI_BIN` for a plain
-   binary). See [docs/signal-cli.md](docs/signal-cli.md).
+   The default `cli_command` in settings is
+   `flatpak run org.asamk.SignalCli signal-cli`; change it in
+   `~/.signal/settings.json` for a plain binary. See
+   [docs/signal-cli.md](docs/signal-cli.md).
 2. Go 1.18+ to build.
 
 ## Quick start
 
 ```sh
 make build
-SIGNAL_CLI_ACCOUNT=+12345678901 ./bin/signal-local-web
+./bin/signal-local-web
 # open http://127.0.0.1:8080
 ```
 
+On first run the server creates `~/.signal/settings.json` with defaults
+(if `~/.signal` or the file does not exist). Set `"account"` in that
+file to your E.164 number (e.g. `"+12345678901"`) and restart before
+sending/receiving.
+
 Register and verify (first run):
 
-1. Start the server **without** `SIGNAL_CLI_ACCOUNT` (or with the number
-   you will use), open the page, and use the setup panel to register the
+1. Start the server with `"account"` unset (or set to the number you
+   will use), open the page, and use the setup panel to register the
    number and enter the SMS verification PIN. The server calls
-   `signal-cli register --number <number>` and `signal-cli verify <pin>`.
-2. Set `SIGNAL_CLI_ACCOUNT` to that number and restart. The poller then
-   runs and the UI can send/receive.
+   `signal-cli -a <number> register` and `signal-cli -a <account> verify <pin>`.
+2. Set `"account"` in `~/.signal/settings.json` to that number and
+   restart. The daemon then starts and the UI can send/receive.
 
 See [docs/signal-cli.md](docs/signal-cli.md) for the exact commands the
 server invokes and troubleshooting.
 
 ## Configuration
 
-All settings come from environment variables (see `.env.example`):
+All settings live in `~/.signal/settings.json`. On first run the server
+creates the file (and `~/.signal` if needed) with defaults; any keys
+missing from an existing file fall back to the defaults. See
+`settings.example.json` for the format:
 
-| Variable | Default | Meaning |
+| Key | Default | Meaning |
 |---|---|---|
-| `SIGNAL_WEB_ADDR` | `127.0.0.1:8080` | Bind address; must be loopback. |
-| `SIGNAL_CLI_CMD` | `flatpak run org.asamk.SignalCli signal-cli` | signal-cli invocation prefix (whitespace-split). `SIGNAL_CLI_BIN` sets a single binary instead. |
-| `SIGNAL_CLI_ACCOUNT` | _(empty)_ | Your E.164 number, e.g. `+12345678901`. |
-| `SIGNAL_CLI_DATA_DIR` | _(empty)_ | Optional `--data-dir` for signal-cli. |
-| `SIGNAL_CLI_HTTP_ADDR` | `127.0.0.1:7584` | signal-cli daemon `--http` address (must be loopback). |
-| `SIGNAL_CLI_START_DAEMON` | `1` | Auto-start the daemon; set `0` to run it yourself. |
-| `SIGNAL_CLI_TIMEOUT` | `30s` | RPC / CLI timeout. |
-| `SIGNAL_DATA_DIR` | `./data` | Where `messages.json` is written. |
-| `SIGNAL_WEB_TOKEN` | _(empty)_ | If set, API calls need `Authorization: Bearer <token>`. The UI does not send it automatically — use it only for scripted API access. |
+| `web_addr` | `127.0.0.1:8080` | Bind address; must be loopback. |
+| `cli_command` | `flatpak run org.asamk.SignalCli signal-cli` | signal-cli invocation prefix (whitespace-split, no quoting). Use e.g. `"signal-cli"` for a plain binary install. |
+| `account` | _(empty)_ | Your E.164 number, e.g. `"+12345678901"`. |
+| `cli_data_dir` | _(empty)_ | Optional `--data-dir` for signal-cli. |
+| `cli_http_addr` | `127.0.0.1:7584` | signal-cli daemon `--http` address (must be loopback). |
+| `start_daemon` | `true` | Auto-start the daemon; set `false` to run it yourself. |
+| `cli_timeout` | `30s` | RPC / CLI timeout (Go duration). |
+| `data_dir` | `./data` | Where `messages.json` is written. |
+| `web_token` | _(empty)_ | If set, API calls need `Authorization: Bearer <token>`. The UI does not send it automatically — use it only for scripted API access. |
 
 ## API
 
@@ -98,7 +107,7 @@ Layout:
 
 ```
 cmd/server/main.go        entry point
-internal/config/         env parsing + loopback validation
+internal/config/         ~/.signal/settings.json loading + loopback validation
 internal/signal/        signal-cli daemon (JSON-RPC/SSE) + CLI register/verify
 internal/store/         in-memory + JSON-file message store
 internal/web/           HTTP API, SSE, embedded UI (static/)
@@ -110,7 +119,7 @@ docs/                   architecture, signal-cli setup, security
 - Text messages only: no media, reactions, typing indicators, or group
   chats yet.
 - Incoming messages arrive via the daemon's SSE feed, so a running
-  daemon is required (`SIGNAL_CLI_START_DAEMON=1` starts one).
+  daemon is required (`"start_daemon": true` starts one).
 - No multi-user / remote access by design. See [docs/security.md](docs/security.md).
 
 ## Docs

@@ -2,48 +2,120 @@ package config
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestLoadDefaults(t *testing.T) {
-	os.Clearenv()
-	c, err := Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
+// writeSettingsFile writes raw JSON to path, creating parent dirs.
+func writeSettingsFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if c.Addr != "127.0.0.1:8080" || c.RPCAddr != "127.0.0.1:7584" || len(c.CLICommand) != 4 || c.CLICommand[0] != "flatpak" || !c.StartDaemon {
-		t.Fatalf("unexpected defaults: %+v", c)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestValidateRejectsNonLoopback(t *testing.T) {
-	os.Setenv("SIGNAL_WEB_ADDR", "0.0.0.0:8080")
-	defer os.Unsetenv("SIGNAL_WEB_ADDR")
-	if _, err := Load(); err == nil {
+func TestLoadCreatesDefaultsWhenMissing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".signal", "settings.json")
+	c, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if c.Addr != "127.0.0.1:8080" || c.RPCAddr != "127.0.0.1:7584" || len(c.CLICommand) != 4 || c.CLICommand[0] != "flatpak" || !c.StartDaemon || c.CLITimeout.String() != "30s" || c.DataDir != "./data" {
+		t.Fatalf("unexpected defaults: %+v", c)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("settings file was not created: %v", err)
+	}
+	for _, want := range []string{`"web_addr": "127.0.0.1:8080"`, `"cli_command": "flatpak run org.asamk.SignalCli signal-cli"`, `"cli_http_addr": "127.0.0.1:7584"`, `"start_daemon": true`} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("created settings missing %s:\n%s", want, data)
+		}
+	}
+}
+
+func TestLoadUsesExistingFileAndFillsMissingKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".signal", "settings.json")
+	writeSettingsFile(t, path, `{"account": "+12345678901", "start_daemon": false, "cli_timeout": "5s"}`)
+	c, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if c.Account != "+12345678901" || c.StartDaemon || c.CLITimeout.String() != "5s" {
+		t.Fatalf("explicit values not honoured: %+v", c)
+	}
+	if c.Addr != "127.0.0.1:8080" || c.RPCAddr != "127.0.0.1:7584" || len(c.CLICommand) != 4 || c.DataDir != "./data" {
+		t.Fatalf("missing keys should fall back to defaults: %+v", c)
+	}
+}
+
+func TestLoadRejectsNonLoopbackWebAddr(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeSettingsFile(t, path, `{"web_addr": "0.0.0.0:8080"}`)
+	if _, err := LoadFrom(path); err == nil {
 		t.Fatal("expected error for 0.0.0.0 bind")
 	}
 }
 
-func TestValidateRejectsNonLoopbackRPC(t *testing.T) {
-	os.Setenv("SIGNAL_CLI_HTTP_ADDR", "0.0.0.0:7584")
-	defer os.Unsetenv("SIGNAL_CLI_HTTP_ADDR")
-	if _, err := Load(); err == nil {
+func TestLoadRejectsNonLoopbackCLIHTTPAddr(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeSettingsFile(t, path, `{"cli_http_addr": "0.0.0.0:7584"}`)
+	if _, err := LoadFrom(path); err == nil {
 		t.Fatal("expected error for non-loopback daemon address")
 	}
 }
 
-func TestValidateRejectsBadAccount(t *testing.T) {
-	os.Setenv("SIGNAL_CLI_ACCOUNT", "12345")
-	defer os.Unsetenv("SIGNAL_CLI_ACCOUNT")
-	if _, err := Load(); err == nil {
+func TestLoadRejectsBadAccount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeSettingsFile(t, path, `{"account": "12345"}`)
+	if _, err := LoadFrom(path); err == nil {
 		t.Fatal("expected error for invalid account")
 	}
 }
 
-func TestValidateAcceptsLocalhost(t *testing.T) {
-	os.Setenv("SIGNAL_WEB_ADDR", "localhost:8080")
-	defer os.Unsetenv("SIGNAL_WEB_ADDR")
-	if _, err := Load(); err != nil {
+func TestLoadAcceptsLocalhost(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeSettingsFile(t, path, `{"web_addr": "localhost:8080"}`)
+	if _, err := LoadFrom(path); err != nil {
 		t.Fatalf("localhost should be allowed: %v", err)
+	}
+}
+
+func TestLoadRejectsInvalidTimeout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeSettingsFile(t, path, `{"cli_timeout": "bogus"}`)
+	if _, err := LoadFrom(path); err == nil {
+		t.Fatal("expected error for invalid cli_timeout")
+	}
+}
+
+func TestLoadRejectsEmptyCLICommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeSettingsFile(t, path, `{"cli_command": ""}`)
+	if _, err := LoadFrom(path); err == nil {
+		t.Fatal("expected error for empty cli_command")
+	}
+}
+
+func TestLoadRejectsInvalidJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	writeSettingsFile(t, path, `{not json`)
+	if _, err := LoadFrom(path); err == nil {
+		t.Fatal("expected error for invalid JSON")
+	}
+}
+
+func TestDefaultSettingsPath(t *testing.T) {
+	t.Setenv("HOME", "/home/test-user")
+	path, err := DefaultSettingsPath()
+	if err != nil {
+		t.Fatalf("DefaultSettingsPath: %v", err)
+	}
+	if path != "/home/test-user/.signal/settings.json" {
+		t.Fatalf("unexpected default path: %q", path)
 	}
 }

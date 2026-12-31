@@ -1,19 +1,23 @@
 package config
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Config holds all runtime settings, sourced from environment variables.
+// Config holds all runtime settings, loaded from ~/.signal/settings.json.
 // Both addresses are intentionally loopback-only: Load refuses to start
 // if either would bind or talk to a non-loopback address.
 type Config struct {
+	SettingsPath string // path of the settings file that produced this config
 	Addr         string // web UI bind address
 	CLICommand   []string // signal-cli invocation prefix, e.g. flatpak run org.asamk.SignalCli signal-cli
 	Account      string // E.164 account for the daemon; empty = setup phase
@@ -25,44 +29,194 @@ type Config struct {
 	Token        string
 }
 
+// Settings is the on-disk JSON representation of the settings file.
+// Pointer fields let Load distinguish an absent key (keep the default)
+// from an explicitly set value, including empty strings and false.
+// See settings.example.json for the file format.
+type Settings struct {
+	WebAddr     *string `json:"web_addr,omitempty"`
+	CLICommand  *string `json:"cli_command,omitempty"`
+	Account     *string `json:"account,omitempty"`
+	CLIDataDir  *string `json:"cli_data_dir,omitempty"`
+	CLIHTTPAddr *string `json:"cli_http_addr,omitempty"`
+	StartDaemon *bool   `json:"start_daemon,omitempty"`
+	CLITimeout  *string `json:"cli_timeout,omitempty"`
+	DataDir     *string `json:"data_dir,omitempty"`
+	WebToken    *string `json:"web_token,omitempty"`
+}
+
 var phoneRe = regexp.MustCompile(`^\+[1-9][0-9]{7,14}$`)
 
-func Load() (*Config, error) {
-	c := &Config{
-		Addr:        envOr("SIGNAL_WEB_ADDR", "127.0.0.1:8080"),
-		CLICommand:  cliCommand(),
-		Account:     envOr("SIGNAL_CLI_ACCOUNT", ""),
-		CLIDataDir:  envOr("SIGNAL_CLI_DATA_DIR", ""),
-		RPCAddr:     envOr("SIGNAL_CLI_HTTP_ADDR", "127.0.0.1:7584"),
-		StartDaemon: parseBool(envOr("SIGNAL_CLI_START_DAEMON", "1"), true),
-		CLITimeout:  parseDuration(envOr("SIGNAL_CLI_TIMEOUT", "30s"), 30*time.Second),
-		DataDir:     envOr("SIGNAL_DATA_DIR", "./data"),
-		Token:       os.Getenv("SIGNAL_WEB_TOKEN"),
+// DefaultSettings returns the settings written when no settings file
+// (or no ~/.signal directory) exists yet.
+func DefaultSettings() Settings {
+	return Settings{
+		WebAddr:     strPtr("127.0.0.1:8080"),
+		CLICommand:  strPtr("flatpak run org.asamk.SignalCli signal-cli"),
+		Account:     strPtr(""),
+		CLIDataDir:  strPtr(""),
+		CLIHTTPAddr: strPtr("127.0.0.1:7584"),
+		StartDaemon: boolPtr(true),
+		CLITimeout:  strPtr("30s"),
+		DataDir:     strPtr("./data"),
+		WebToken:    strPtr(""),
 	}
-	if err := c.Validate(); err != nil {
+}
+
+// DefaultSettingsPath returns ~/.signal/settings.json for the current user.
+func DefaultSettingsPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("home directory: %w", err)
+	}
+	return filepath.Join(home, ".signal", "settings.json"), nil
+}
+
+// Load reads ~/.signal/settings.json. If the file (or its directory)
+// does not exist, it is created with defaults and those defaults are
+// used. An existing file is used as-is, with any missing keys filled
+// from the defaults.
+func Load() (*Config, error) {
+	path, err := DefaultSettingsPath()
+	if err != nil {
 		return nil, err
 	}
-	return c, nil
+	return LoadFrom(path)
+}
+
+// LoadFrom reads the settings file at path, creating it (and its
+// parent directory) with defaults when it does not exist.
+func LoadFrom(path string) (*Config, error) {
+	if path == "" {
+		return nil, fmt.Errorf("settings path must not be empty")
+	}
+	settings := DefaultSettings()
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if len(data) == 0 {
+			// Treat an empty file as missing: write defaults.
+			if err := writeSettings(path, DefaultSettings()); err != nil {
+				return nil, err
+			}
+			data = nil
+		} else {
+			var loaded Settings
+			dec := json.NewDecoder(bytes.NewReader(data))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&loaded); err != nil {
+				return nil, fmt.Errorf("parse %s: %w", path, err)
+			}
+			settings = mergeSettings(settings, loaded)
+		}
+	case os.IsNotExist(err):
+		if err := writeSettings(path, DefaultSettings()); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	cfg, err := settings.toConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// mergeSettings overlays every explicitly set field of over onto base.
+func mergeSettings(base, over Settings) Settings {
+	if over.WebAddr != nil {
+		base.WebAddr = over.WebAddr
+	}
+	if over.CLICommand != nil {
+		base.CLICommand = over.CLICommand
+	}
+	if over.Account != nil {
+		base.Account = over.Account
+	}
+	if over.CLIDataDir != nil {
+		base.CLIDataDir = over.CLIDataDir
+	}
+	if over.CLIHTTPAddr != nil {
+		base.CLIHTTPAddr = over.CLIHTTPAddr
+	}
+	if over.StartDaemon != nil {
+		base.StartDaemon = over.StartDaemon
+	}
+	if over.CLITimeout != nil {
+		base.CLITimeout = over.CLITimeout
+	}
+	if over.DataDir != nil {
+		base.DataDir = over.DataDir
+	}
+	if over.WebToken != nil {
+		base.WebToken = over.WebToken
+	}
+	return base
+}
+
+func (s Settings) toConfig(path string) (*Config, error) {
+	timeout, err := time.ParseDuration(strOr(s.CLITimeout, "30s"))
+	if err != nil {
+		return nil, fmt.Errorf("cli_timeout %q: %w", strOr(s.CLITimeout, "30s"), err)
+	}
+	return &Config{
+		SettingsPath: path,
+		Addr:         strOr(s.WebAddr, "127.0.0.1:8080"),
+		CLICommand:   strings.Fields(strOr(s.CLICommand, "")),
+		Account:      strOr(s.Account, ""),
+		CLIDataDir:   strOr(s.CLIDataDir, ""),
+		RPCAddr:      strOr(s.CLIHTTPAddr, "127.0.0.1:7584"),
+		StartDaemon:  boolOr(s.StartDaemon, true),
+		CLITimeout:   timeout,
+		DataDir:      strOr(s.DataDir, "./data"),
+		Token:        strOr(s.WebToken, ""),
+	}, nil
+}
+
+// writeSettings creates the parent directory and writes settings as
+// indented JSON, mode 0600, via a temp file + rename.
+func writeSettings(path string, settings Settings) error {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fmt.Errorf("create %s: %w", dir, err)
+		}
+	}
+	data, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode settings: %w", err)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", tmp, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("rename %s to %s: %w", tmp, path, err)
+	}
+	return nil
 }
 
 func (c *Config) Validate() error {
-	if err := validateLoopbackAddr("SIGNAL_WEB_ADDR", c.Addr); err != nil {
+	if err := validateLoopbackAddr("web_addr", c.Addr); err != nil {
 		return err
 	}
-	if err := validateLoopbackAddr("SIGNAL_CLI_HTTP_ADDR", c.RPCAddr); err != nil {
+	if err := validateLoopbackAddr("cli_http_addr", c.RPCAddr); err != nil {
 		return err
 	}
 	if len(c.CLICommand) == 0 {
-		return fmt.Errorf("SIGNAL_CLI_CMD / SIGNAL_CLI_BIN must not be empty")
+		return fmt.Errorf("cli_command must not be empty")
 	}
 	if c.Account != "" && !phoneRe.MatchString(c.Account) {
-		return fmt.Errorf("SIGNAL_CLI_ACCOUNT %q is not a valid E.164 number", c.Account)
+		return fmt.Errorf("account %q is not a valid E.164 number", c.Account)
 	}
 	if c.CLITimeout <= 0 {
-		return fmt.Errorf("SIGNAL_CLI_TIMEOUT must be positive")
+		return fmt.Errorf("cli_timeout must be positive")
 	}
 	if c.DataDir == "" {
-		return fmt.Errorf("SIGNAL_DATA_DIR must not be empty")
+		return fmt.Errorf("data_dir must not be empty")
 	}
 	return nil
 }
@@ -90,41 +244,19 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// cliCommand resolves the signal-cli invocation prefix. The installed
-// form here is the Flatpak app, so the default is
-// `flatpak run org.asamk.SignalCli signal-cli`. Override with
-// SIGNAL_CLI_CMD (whitespace-split, no quoting) or, for a plain
-// binary, SIGNAL_CLI_BIN (single token).
-func cliCommand() []string {
-	if v := os.Getenv("SIGNAL_CLI_CMD"); v != "" {
-		return strings.Fields(v)
-	}
-	if v := os.Getenv("SIGNAL_CLI_BIN"); v != "" {
-		return strings.Fields(v)
-	}
-	return strings.Fields("flatpak run org.asamk.SignalCli signal-cli")
-}
+func strPtr(s string) *string { return &s }
+func boolPtr(b bool) *bool    { return &b }
 
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
+func strOr(p *string, fallback string) string {
+	if p != nil {
+		return *p
 	}
 	return fallback
 }
 
-func parseBool(v string, fallback bool) bool {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "1", "true", "yes", "on":
-		return true
-	case "0", "false", "no", "off":
-		return false
-	}
-	return fallback
-}
-
-func parseDuration(v string, fallback time.Duration) time.Duration {
-	if d, err := time.ParseDuration(v); err == nil {
-		return d
+func boolOr(p *bool, fallback bool) bool {
+	if p != nil {
+		return *p
 	}
 	return fallback
 }

@@ -29,6 +29,7 @@ func (f *fakeClient) SubscribeEvents(ctx context.Context, _ func(signal.Message)
 	<-ctx.Done()
 	return ctx.Err()
 }
+func (f *fakeClient) DaemonState() (string, string) { return "up", "" }
 func (f *fakeClient) StartDaemon(_ context.Context) error { return nil }
 func (f *fakeClient) StopDaemon()                        {}
 

@@ -1,6 +1,6 @@
 "use strict";
 
-const TOKEN = window.__SIGNAL_TOKEN || ""; // set by operator if SIGNAL_WEB_TOKEN is used; empty otherwise
+const TOKEN = window.__SIGNAL_TOKEN || ""; // set by operator if web_token is set in settings.json; empty otherwise
 let selectedPeer = null;
 
 function api(path, opts) {
@@ -19,9 +19,15 @@ function setResult(id, text, ok) {
 
 function renderStatus(status) {
   const node = el("status");
-  node.textContent = status.account
-    ? "Account: " + status.account + (status.signalCliAvailable ? " · daemon: up (" + status.signalCliDaemon + ")" : " · daemon: NOT UP (" + status.signalCliDaemon + ")")
-    : "No account configured — set SIGNAL_CLI_ACCOUNT";
+  if (!status.account) {
+    node.textContent = "No account configured — set \"account\" in ~/.signal/settings.json";
+  } else if (status.signalCliAvailable) {
+    node.textContent = "Account: " + status.account + " · daemon: up (" + status.signalCliDaemon + ")";
+  } else {
+    node.textContent = "Account: " + status.account + " · daemon: NOT UP (" + status.signalCliDaemon + ")"
+      + (status.daemonState ? " — " + status.daemonState : "")
+      + (status.daemonDetail ? ": " + status.daemonDetail.split("\n")[0] : "");
+  }
   node.classList.toggle("warn", !status.signalCliAvailable || !status.account);
   el("setup").classList.toggle("hidden", Boolean(status.account && status.signalCliAvailable));
 }

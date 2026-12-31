@@ -179,11 +179,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
+	state, detail := s.client.DaemonState()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"account":           s.cfg.Account,
 		"signalCliCommand":  strings.Join(s.cfg.CLICommand, " "),
 		"signalCliDaemon":   s.cfg.RPCAddr,
 		"signalCliAvailable": s.client.Available(),
+		"daemonState":       state,
+		"daemonDetail":      detail,
 		"storePath":         filepathJoin(s.cfg.DataDir, "messages.json"),
 	})
 }

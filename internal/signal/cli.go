@@ -41,7 +41,7 @@ func (c *RegistrationCLI) Register(ctx context.Context, number string) error {
 
 func (c *RegistrationCLI) Verify(ctx context.Context, pin string) error {
 	if c.Account == "" {
-		return errors.New("no SIGNAL_CLI_ACCOUNT configured")
+		return errors.New("no account configured in settings.json")
 	}
 	if !regexp.MustCompile(`^[0-9]{4,8}$`).MatchString(pin) {
 		return errors.New("verification code must be 4-8 digits")

@@ -19,8 +19,9 @@ so the daemon and CLI share the host data dir
 `~/.local/share/signal-cli` (no `--data-dir` needed unless you
 override it). The `../signal-cli` checkout is a newer source copy
 (`v0.14.12-SNAPSHOT`) — the installed Flatpak build is what this
-server uses by default. Override with `SIGNAL_CLI_CMD`
-(e.g. `SIGNAL_CLI_CMD=signal-cli` for a plain binary install).
+server uses by default. Override `cli_command` in
+`~/.signal/settings.json` (e.g. `"cli_command": "signal-cli"` for a
+plain binary install).
 
 ## How this server uses it
 
@@ -52,8 +53,8 @@ This server therefore:
    `signal-cli -a <number> register` and
    `signal-cli -a <account> verify <code>`.
 
-Set `SIGNAL_CLI_START_DAEMON=0` to run the daemon yourself instead:
-`signal-cli -a <account> daemon --http 127.0.0.1:7584`.
+Set `"start_daemon": false` in `~/.signal/settings.json` to run the
+daemon yourself instead: `signal-cli -a <account> daemon --http 127.0.0.1:7584`.
 
 ## First-time setup
 
@@ -64,19 +65,20 @@ flatpak run org.asamk.SignalCli signal-cli -a +12345678901 register
 # 2. Verify with the SMS code (UI POST /api/verify, or manually):
 flatpak run org.asamk.SignalCli signal-cli -a +12345678901 verify 123456
 
-# 3. Run the web server with that account; it starts the daemon:
-SIGNAL_CLI_ACCOUNT=+12345678901 ./bin/signal-local-web
+# 3. Set "account" to "+12345678901" in ~/.signal/settings.json, then
+#    run the web server; it starts the daemon:
+./bin/signal-local-web
 ```
 
 ## Troubleshooting
 
-- **"not found in PATH"** — the default command starts with
+- **"not found in PATH"** — the default `cli_command` starts with
   `flatpak`; if Flatpak itself is missing, install `org.asamk.SignalCli`
-  from Flathub or set `SIGNAL_CLI_CMD` to a plain binary.
+  from Flathub or set `cli_command` in settings to a plain binary.
 - **Daemon not ready** — check the daemon's stderr (forwarded by the
   server) and `GET http://127.0.0.1:7584/api/v1/check`. The Flatpak
   build bundles its own JRE, so host Java version does not matter.
 - **Send fails** — verify the account first; confirm
-  `SIGNAL_CLI_ACCOUNT` matches the registered number exactly.
+  `"account"` in settings matches the registered number exactly.
 - **Wrong data dir** — if you run signal-cli manually, use the same
-  `--data-dir` as `SIGNAL_CLI_DATA_DIR`.
+  `--data-dir` as `"cli_data_dir"` in settings.

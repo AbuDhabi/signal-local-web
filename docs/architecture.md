@@ -5,7 +5,7 @@
 | Component | Responsibility |
 |---|---|
 | `cmd/server/main.go` | Load config, wire dependencies, start daemon, graceful shutdown. |
-| `internal/config` | Parse env vars; refuse non-loopback web and daemon addresses. |
+| `internal/config` | Load `~/.signal/settings.json` (creating it with defaults if missing); refuse non-loopback web and daemon addresses. |
 | `internal/signal` | `Client` interface: daemon JSON-RPC/SSE (`rpc.go`), daemon lifecycle (`client.go`), CLI register/verify (`cli.go`). |
 | `internal/store` | Thread-safe in-memory message store, persisted to JSON. |
 | `internal/web` | HTTP handlers, middleware, SSE, embedded static UI. |
