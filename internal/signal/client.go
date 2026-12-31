@@ -18,9 +18,9 @@ import (
 // send/devices/events, CLI subprocess for register/verify.
 type Client interface {
 	Available() bool
-	// SendChat sends text to a chat id (UUID, "group:<id>", or
-	// own UUID for Note to Self) with a chosen timestamp.
-	SendChat(ctx context.Context, chatID, text string, timestamp int64) error
+	// SendMessage sends a message (text, attachments as data
+	// URIs, optional quote/edit) to a chat id.
+	SendMessage(ctx context.Context, chatID string, req SendRequest) error
 	// OwnUUID resolves the local account's UUID via getUserStatus.
 	OwnUUID(ctx context.Context) (string, error)
 	GetUserStatus(ctx context.Context, number string) (UserStatus, error)
@@ -109,9 +109,9 @@ func NewClient(command []string, account, dataDir, rpcAddr string, startDaemon b
 }
 
 func (c *ClientImpl) Available() bool { return c.rpc.Available() }
-func (c *ClientImpl) SendChat(ctx context.Context, chatID, text string, timestamp int64) error {
+func (c *ClientImpl) SendMessage(ctx context.Context, chatID string, req SendRequest) error {
 	ownUUID, _ := c.OwnUUID(ctx)
-	return c.rpc.SendChat(ctx, chatID, ownUUID, text, timestamp)
+	return c.rpc.SendMessage(ctx, chatID, ownUUID, req)
 }
 func (c *ClientImpl) OwnUUID(ctx context.Context) (string, error) {
 	c.ownMu.Lock()

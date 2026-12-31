@@ -58,8 +58,8 @@ func TestDaemonSendAndDevices(t *testing.T) {
 	if !d.Available() {
 		t.Fatal("daemon should answer /api/v1/check")
 	}
-	if err := d.SendChat(context.Background(), "22222222-2222-2222-2222-222222222222", "", "hi", 0); err != nil {
-		t.Fatalf("SendChat: %v", err)
+	if err := d.SendMessage(context.Background(), "22222222-2222-2222-2222-222222222222", "", SendRequest{Text: "hi"}); err != nil {
+		t.Fatalf("SendMessage: %v", err)
 	}
 	devs, err := d.Devices(context.Background())
 	if err != nil {
@@ -70,10 +70,10 @@ func TestDaemonSendAndDevices(t *testing.T) {
 	}
 }
 
-// TestSendChatAddressing checks the RPC params for each chat kind:
+// TestSendMessageAddressing checks the RPC params for each chat kind:
 // recipient (UUID/number), groupId, noteToSelf, plus the chosen
 // timestamp when given.
-func TestSendChatAddressing(t *testing.T) {
+func TestSendMessageAddressing(t *testing.T) {
 	var lastParams string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/rpc", func(w http.ResponseWriter, r *http.Request) {
@@ -99,8 +99,8 @@ func TestSendChatAddressing(t *testing.T) {
 		{"group:a/b+c", `"groupId":"a/b+c"`},
 		{own, `"noteToSelf":true`},
 	} {
-		if err := d.SendChat(context.Background(), tc.chat, own, "hi", 123); err != nil {
-			t.Fatalf("SendChat %s: %v", tc.chat, err)
+		if err := d.SendMessage(context.Background(), tc.chat, own, SendRequest{Text: "hi", Timestamp: 123}); err != nil {
+			t.Fatalf("SendMessage %s: %v", tc.chat, err)
 		}
 		if !strings.Contains(lastParams, tc.want) || !strings.Contains(lastParams, `"timestamp":123`) {
 			t.Fatalf("chat %s: params %s missing %s / timestamp", tc.chat, lastParams, tc.want)

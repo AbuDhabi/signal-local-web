@@ -3,6 +3,57 @@ import { api, el, postJSON, setResult } from "./api.js";
 import { loadConversations } from "./chatlist.js";
 import { loadMessages } from "./messages.js";
 
+function renderPreviews() {
+  const box = el("attachment-previews");
+  if (!box) return;
+  box.innerHTML = "";
+  for (const entry of state.pendingAttachments) {
+    const row = document.createElement("div");
+    row.className = "attachment-preview";
+    if (entry.file.type.startsWith("image/")) {
+      const img = document.createElement("img");
+      img.src = entry.url;
+      img.alt = entry.file.name;
+      img.className = "attachment-preview-img";
+      row.appendChild(img);
+    }
+    const name = document.createElement("span");
+    name.textContent = entry.file.name;
+    row.appendChild(name);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", "Remove " + entry.file.name);
+    remove.addEventListener("click", () => {
+      URL.revokeObjectURL(entry.url);
+      state.pendingAttachments = state.pendingAttachments.filter((e) => e !== entry);
+      renderPreviews();
+    });
+    row.appendChild(remove);
+    box.appendChild(row);
+  }
+}
+
+function addFiles(files) {
+  for (const file of files) {
+    if (file.size > 100 * 1024 * 1024) continue; // 100 MB limit
+    state.pendingAttachments.push({ file, url: URL.createObjectURL(file) });
+  }
+  renderPreviews();
+}
+
+async function uploadPending() {
+  const names = [];
+  for (const entry of state.pendingAttachments) {
+    const fd = new FormData();
+    fd.append("file", entry.file);
+    const res = await fetch("/api/upload", { method: "POST", body: fd });
+    if (!res.ok) throw new Error("upload failed");
+    names.push((await res.json()).filename);
+  }
+  return names;
+}
+
 function sendTyping(chatID, stop) {
   if (!chatID) return;
   api("/api/typing", { method: "POST", body: JSON.stringify({ chat_id: chatID, stop }) }).catch(() => {});
@@ -38,6 +89,25 @@ export function bindComposer() {
   const form = el("send-form");
   const textarea = el("send-text");
   if (!form || !textarea) return;
+  const fileInput = el("attach-file");
+  if (fileInput) {
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files) addFiles(fileInput.files);
+      fileInput.value = "";
+    });
+  }
+  const view = el("chat-view");
+  if (view) {
+    view.addEventListener("dragover", (e) => e.preventDefault());
+    view.addEventListener("drop", (e) => {
+      e.preventDefault();
+      if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files);
+    });
+  }
+  textarea.addEventListener("paste", (e) => {
+    const files = e.clipboardData ? Array.from(e.clipboardData.files || []) : [];
+    if (files.length) addFiles(files);
+  });
   textarea.addEventListener("input", () => {
     autogrow(textarea);
     saveDraft(state.selectedChat, textarea.value);
@@ -68,11 +138,15 @@ export function bindComposer() {
       return;
     }
     const text = textarea.value.trim();
-    if (!text) return;
+    if (!text && !state.pendingAttachments.length) return;
     state.typingActive = false;
     sendTyping(state.selectedChat, true);
     try {
-      await postJSON("/api/send", { chat_id: state.selectedChat, text });
+      const attachments = await uploadPending();
+      await postJSON("/api/send", { chat_id: state.selectedChat, text, attachments });
+      for (const entry of state.pendingAttachments) URL.revokeObjectURL(entry.url);
+      state.pendingAttachments = [];
+      renderPreviews();
       textarea.value = "";
       autogrow(textarea);
       await api("/api/chat-state?chat_id=" + encodeURIComponent(state.selectedChat), {

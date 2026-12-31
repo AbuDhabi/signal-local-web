@@ -2,11 +2,15 @@ package web
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -77,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/retry", s.handleRetry)
 	mux.HandleFunc("/api/typing", s.handleTyping)
 	mux.HandleFunc("/api/attachment", s.handleAttachment)
+	mux.HandleFunc("/api/upload", s.handleUpload)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -287,13 +292,19 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 				return
 			}
 			if r.Method == http.MethodPost {
-				if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
-					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Content-Type must be application/json"})
-					return
+				if r.URL.Path == "/api/upload" {
+					// Uploads are multipart and up to 100 MB
+					// (roadmap 4.5).
+					r.Body = http.MaxBytesReader(w, r.Body, 100<<20+1<<20)
+				} else {
+					if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+						writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Content-Type must be application/json"})
+						return
+					}
+					// 128 KB bounds the body while allowing a 64 KB
+					// message plus JSON overhead (roadmap 2.6).
+					r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 				}
-				// 128 KB bounds the body while allowing a 64 KB
-				// message plus JSON overhead (roadmap 2.6).
-				r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 			}
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" && s.cfg.Token != "" {
@@ -305,7 +316,8 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'")
+		// blob: is allowed for attachment previews (roadmap 4.5).
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -724,7 +736,7 @@ func (s *Server) handleRetry(w http.ResponseWriter, r *http.Request) {
 		log.Printf("store persist error: %v", err)
 	}
 	s.store.Remove(old.ID)
-	if err := s.client.SendChat(r.Context(), req.ChatID, old.Text, msg.Timestamp); err != nil {
+	if err := s.client.SendMessage(r.Context(), req.ChatID, signal.SendRequest{Text: old.Text, Timestamp: msg.Timestamp}); err != nil {
 		msg.Status = "failed"
 		if err := s.store.Update(msg); err != nil {
 			log.Printf("store persist error: %v", err)
@@ -836,14 +848,126 @@ func (s *Server) nextSendTimestamp() int64 {
 	return ts
 }
 
+// handleUpload stores an uploaded file under data_dir/attachments
+// (roadmap 4.5) and returns its filename for /api/send. The file
+// is kept as our own copy because send returns no attachment id.
+func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid multipart form"})
+		return
+	}
+	if r.MultipartForm == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing multipart form"})
+		return
+	}
+	fhs := r.MultipartForm.File["file"]
+	if len(fhs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing file field"})
+		return
+	}
+	fh := fhs[0]
+	if fh.Size > 100<<20 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "file exceeds 100 MB"})
+		return
+	}
+	dir := filepath.Join(s.cfg.DataDir, "attachments")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	name := fmt.Sprintf("%d-%s", time.Now().UnixMilli(), sanitizeFilename(filepath.Base(fh.Filename)))
+	if name == fmt.Sprintf("%d-", time.Now().UnixMilli()) {
+		name = fmt.Sprintf("%d-file", time.Now().UnixMilli())
+	}
+	dst := filepath.Join(dir, name)
+	f, err := fh.Open()
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cannot open uploaded file"})
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := os.WriteFile(dst, data, 0o600); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"filename": name, "size": fh.Size,
+		"content_type": contentTypeForFilename(fh.Filename),
+	})
+}
+
+func contentTypeForFilename(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".mp4":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".ogg", ".opus":
+		return "audio/ogg"
+	case ".wav":
+		return "audio/wav"
+	case ".pdf":
+		return "application/pdf"
+	default:
+		return "application/octet-stream"
+	}
+}
+
+// dataURIForFile reads an uploaded file and builds the data URI
+// signal-cli expects (roadmap 4.5). Returns the URI and the
+// stored attachment metadata.
+func (s *Server) dataURIForFile(filename string) (string, signal.Attachment, error) {
+	// Only files under our attachments dir, by bare filename.
+	if filename == "" || strings.Contains(filename, "/") || strings.Contains(filename, "..") {
+		return "", signal.Attachment{}, fmt.Errorf("invalid attachment filename")
+	}
+	path := filepath.Join(s.cfg.DataDir, "attachments", filename)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", signal.Attachment{}, err
+	}
+	orig := filename
+	if i := strings.Index(filename, "-"); i >= 0 {
+		orig = filename[i+1:]
+	}
+	ct := contentTypeForFilename(orig)
+	uri := fmt.Sprintf("data:%s;filename=%s;base64,%s", ct, sanitizeFilename(orig), base64.StdEncoding.EncodeToString(data))
+	att := signal.Attachment{
+		ContentType: ct, Filename: orig, LocalPath: path,
+		Size: func() *int64 { v := int64(len(data)); return &v }(),
+	}
+	return uri, att, nil
+}
+
 func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		methodNotAllowed(w)
 		return
 	}
 	var req struct {
-		ChatID string `json:"chat_id"`
-		Text   string `json:"text"`
+		ChatID      string   `json:"chat_id"`
+		Text        string   `json:"text,omitempty"`
+		Attachments []string `json:"attachments,omitempty"` // uploaded filenames
+		Quote       *signal.Quote `json:"quote,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
@@ -853,9 +977,20 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id is required"})
 		return
 	}
-	if req.Text == "" || len(req.Text) > 64<<10 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "text must be 1-65536 bytes"})
+	if len(req.Text) > 64<<10 || (req.Text == "" && len(req.Attachments) == 0) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "text must be 1-65536 bytes or attachments are required"})
 		return
+	}
+	var dataURIs []string
+	var atts []signal.Attachment
+	for _, name := range req.Attachments {
+		uri, att, err := s.dataURIForFile(name)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		dataURIs = append(dataURIs, uri)
+		atts = append(atts, att)
 	}
 	author, _ := s.client.OwnUUID(r.Context())
 	if author == "" {
@@ -863,18 +998,16 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	}
 	ts := s.nextSendTimestamp()
 	msg := signal.Message{
-		ID:        signal.MessageID(author, ts),
-		ChatID:    req.ChatID,
-		Author:    author,
-		Text:      req.Text,
-		Timestamp: ts,
-		Direction: "outgoing",
-		Status:    "sending",
+		ID: signal.MessageID(author, ts), ChatID: req.ChatID, Author: author,
+		Text: req.Text, Timestamp: ts, Direction: "outgoing", Status: "sending",
+		Attachments: atts, Quote: req.Quote,
 	}
 	if _, err := s.store.Add([]signal.Message{msg}); err != nil {
 		log.Printf("store persist error: %v", err)
 	}
-	if err := s.client.SendChat(r.Context(), req.ChatID, req.Text, msg.Timestamp); err != nil {
+	if err := s.client.SendMessage(r.Context(), req.ChatID, signal.SendRequest{
+		Text: req.Text, Timestamp: ts, Attachments: dataURIs, Quote: req.Quote,
+	}); err != nil {
 		// Keep the failed message (and show it) rather than losing it.
 		msg.Status = "failed"
 		if err := s.store.Update(msg); err != nil {

@@ -25,6 +25,8 @@ type DaemonClient struct {
 	// open for minutes (the RPC timeout would cut it). Context
 	// cancellation is what ends it.
 	stream *http.Client
+	// long has a generous timeout for attachment sends (roadmap 4.5).
+	long *http.Client
 }
 
 func NewDaemonClient(rpcAddr string, timeout time.Duration) *DaemonClient {
@@ -32,7 +34,69 @@ func NewDaemonClient(rpcAddr string, timeout time.Duration) *DaemonClient {
 		baseURL: "http://" + rpcAddr,
 		http:    &http.Client{Timeout: timeout},
 		stream:  &http.Client{},
+		long:    &http.Client{Timeout: 5 * time.Minute},
 	}
+}
+
+// SendRequest is one outgoing message.
+type SendRequest struct {
+	Text         string
+	Timestamp    int64 // chosen send timestamp (strictly in the past)
+	Attachments  []string // data URIs: data:<type>;filename=<name>;base64,...
+	Quote        *Quote // quoteTimestamp / quoteAuthor / quoteMessage
+	EditTimestamp int64 // edit the message with this latest-version timestamp
+}
+
+func (d *DaemonClient) SendMessage(ctx context.Context, chatID, ownUUID string, req SendRequest) error {
+	if chatID == "" {
+		return fmt.Errorf("chat id must not be empty")
+	}
+	if req.Text == "" && len(req.Attachments) == 0 {
+		return fmt.Errorf("message must have text or attachments")
+	}
+	params := map[string]any{}
+	if req.Text != "" {
+		params["message"] = req.Text
+	}
+	if len(req.Attachments) > 0 {
+		params["attachments"] = req.Attachments
+	}
+	switch {
+	case IsGroupChat(chatID):
+		params["groupId"] = strings.TrimPrefix(chatID, "group:")
+	case ownUUID != "" && chatID == ownUUID:
+		params["noteToSelf"] = true
+	default:
+		params["recipient"] = []string{chatID}
+	}
+	if req.Timestamp != 0 {
+		params["timestamp"] = req.Timestamp
+	}
+	if req.EditTimestamp != 0 {
+		params["editTimestamp"] = req.EditTimestamp
+	}
+	if req.Quote != nil {
+		params["quoteTimestamp"] = req.Quote.ID
+		author := req.Quote.AuthorUUID
+		if author == "" {
+			author = req.Quote.Author
+		}
+		if author != "" {
+			params["quoteAuthor"] = author
+		}
+		if req.Quote.Text != "" {
+			params["quoteMessage"] = req.Quote.Text
+		}
+		if req.Quote.GroupID != "" {
+			params["quoteGroupId"] = req.Quote.GroupID
+		}
+	}
+	client := d.http
+	if len(req.Attachments) > 0 {
+		client = d.long
+	}
+	_, err := d.callClient(ctx, client, "send", params)
+	return err
 }
 
 // eventsIdleTimeout: the daemon sends a keep-alive every 15s, so a
@@ -53,33 +117,7 @@ func (d *DaemonClient) Available() bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// SendChat sends a text message to a chat (roadmap 2.2/2.6):
-// a group chat id ("group:<id>") uses groupId, a chat equal to
-// ownUUID uses noteToSelf, and any other chat id (UUID or
-// phone number) uses recipient. An optional chosen timestamp is
-// passed through (must be strictly in the past and unique).
-func (d *DaemonClient) SendChat(ctx context.Context, chatID, ownUUID, text string, timestamp int64) error {
-	if chatID == "" {
-		return fmt.Errorf("chat id must not be empty")
-	}
-	if strings.TrimSpace(text) == "" {
-		return fmt.Errorf("message text must not be empty")
-	}
-	params := map[string]any{"message": text}
-	switch {
-	case IsGroupChat(chatID):
-		params["groupId"] = strings.TrimPrefix(chatID, "group:")
-	case ownUUID != "" && chatID == ownUUID:
-		params["noteToSelf"] = true
-	default:
-		params["recipient"] = []string{chatID}
-	}
-	if timestamp != 0 {
-		params["timestamp"] = timestamp
-	}
-	_, err := d.call(ctx, "send", params)
-	return err
-}
+// (SendChat replaced by SendMessage above.)
 
 // ListContacts returns the daemon's `listContacts` result.
 // allRecipients includes people known only from groups.
@@ -213,8 +251,13 @@ func (d *DaemonClient) Devices(ctx context.Context) ([]Device, error) {
 	return devs, nil
 }
 
-// call issues one JSON-RPC request and returns the raw `result` JSON.
+// call issues one JSON-RPC request with the normal timeout.
 func (d *DaemonClient) call(ctx context.Context, method string, params map[string]any) (json.RawMessage, error) {
+	return d.callClient(ctx, d.http, method, params)
+}
+
+// callClient issues one JSON-RPC request with the given client.
+func (d *DaemonClient) callClient(ctx context.Context, client *http.Client, method string, params map[string]any) (json.RawMessage, error) {
 	reqBody := map[string]any{
 		"jsonrpc": "2.0",
 		"method":  method,
@@ -232,7 +275,7 @@ func (d *DaemonClient) call(ctx context.Context, method string, params map[strin
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := d.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("daemon RPC %s: %w", method, err)
 	}

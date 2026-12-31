@@ -1,9 +1,11 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"time"
 	"net/http"
 	"net/http/httptest"
@@ -31,11 +33,11 @@ type fakeReceipt struct {
 }
 
 func (f *fakeClient) Available() bool { return true }
-func (f *fakeClient) SendChat(_ context.Context, chatID, text string, _ int64) error {
+func (f *fakeClient) SendMessage(_ context.Context, chatID string, req signal.SendRequest) error {
 	if f.failSend {
 		return fmt.Errorf("daemon unreachable")
 	}
-	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: text})
+	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: req.Text})
 	return nil
 }
 func (f *fakeClient) OwnUUID(_ context.Context) (string, error) {
@@ -383,6 +385,52 @@ func TestAttachmentInlineVsDownload(t *testing.T) {
 	}
 	if rec := get("1"); rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Disposition"), "attachment") {
 		t.Fatalf("HTML must be a download: %d %v", rec.Code, rec.Header())
+	}
+}
+
+func TestUploadThenSendAttachment(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{Addr: "127.0.0.1:8080", CLICommand: []string{"flatpak", "run", "org.asamk.SignalCli"}, Account: "+12025550101", RPCAddr: "127.0.0.1:7584", DataDir: dir}
+	st, err := store.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(cfg, &fakeClient{}, st).Handler()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", "pic.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fw.Write([]byte("png-bytes"))
+	mw.Close()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/upload", &buf)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("upload: %d %s", rec.Code, rec.Body.String())
+	}
+	var up struct {
+		Filename string `json:"filename"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&up); err != nil || up.Filename == "" {
+		t.Fatalf("upload response: %+v %v", up, err)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(`{"chat_id":"22222222-2222-2222-2222-222222222222","attachments":["` + up.Filename + `"]}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("send with attachment: %d %s", rec.Code, rec.Body.String())
+	}
+	msgs := st.MessagesFor("22222222-2222-2222-2222-222222222222")
+	if len(msgs) != 1 || len(msgs[0].Attachments) != 1 || msgs[0].Attachments[0].Filename != "pic.png" {
+		t.Fatalf("stored attachment missing: %+v", msgs)
 	}
 }
 

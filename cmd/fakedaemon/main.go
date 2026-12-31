@@ -185,6 +185,8 @@ func (s *fakeServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 		writeRPCResult(w, req.ID, cannedGroups)
 	case "getUserStatus":
 		writeRPCResult(w, req.ID, userStatusFor(req.Params))
+	case "getAttachment", "getAvatar":
+		writeRPCResult(w, req.ID, `{"data":"ZmFrZS1ieXRlcw=="}`)
 	case "sendSyncRequest", "sendReaction", "remoteDelete", "sendReceipt", "sendTyping":
 		writeRPCResult(w, req.ID, `{}`)
 	case "subscribeReceive":

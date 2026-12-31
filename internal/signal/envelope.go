@@ -137,6 +137,9 @@ type Attachment struct {
 	Caption         string `json:"caption,omitempty"`
 	UploadTimestamp *int64 `json:"uploadTimestamp,omitempty"`
 	IsVoiceNote     bool   `json:"isVoiceNote,omitempty"`
+	// LocalPath is our local copy of an uploaded attachment
+	// (roadmap 4.5/4.9), not a daemon field.
+	LocalPath      string `json:"local_path,omitempty"`
 }
 
 // GroupInfo describes a group message. Type is "DELIVER" or

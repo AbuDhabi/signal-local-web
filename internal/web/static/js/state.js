@@ -15,4 +15,5 @@ export const state = {
   typingTimer: null,
   typingLastSent: 0,
   typingActive: false,
+  pendingAttachments: [], // {file, url} pending upload before sending
 };

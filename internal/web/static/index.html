@@ -37,9 +37,12 @@
     </div>
     <button id="jump-newest" type="button" hidden>Jump to newest</button>
     <div id="typing-indicator" hidden aria-live="polite"></div>
+    <div id="attachment-previews" aria-label="Pending attachments"></div>
     <form id="send-form">
       <label class="visually-hidden" for="send-text">Message</label>
       <textarea id="send-text" placeholder="Type a message…" rows="1"></textarea>
+      <label class="visually-hidden" for="attach-file">Attach file</label>
+      <input id="attach-file" type="file" aria-label="Attach file">
       <button type="submit">Send</button>
     </form>
     <p id="send-result" class="result" aria-live="polite"></p>
