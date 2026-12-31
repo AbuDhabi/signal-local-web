@@ -167,6 +167,13 @@ function renderMessages() {
       }
       if (!m.text && !m.attachments?.length && m.view_once) body.textContent = "View-once message";
       bubble.appendChild(body);
+      if (m.expires_in_seconds) {
+        const timer = document.createElement("span");
+        timer.className = "bubble-timer";
+        timer.textContent = "⏱";
+        timer.setAttribute("aria-label", "Disappearing message");
+        bubble.appendChild(timer);
+      }
       if (outgoing && m.edit_timestamps && m.edit_timestamps.length) {
         const edited = document.createElement("span");
         edited.className = "bubble-edited";

@@ -95,6 +95,25 @@ func (s *Server) Handler() http.Handler {
 // It blocks until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error {
 	s.runCtx = ctx
+	// Purge expired disappearing messages at startup, then hourly
+	// (roadmap 4.9).
+	if s.store.PurgeExpired(time.Now().UnixMilli()) > 0 {
+		s.broadcast("")
+	}
+	go func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if s.store.PurgeExpired(time.Now().UnixMilli()) > 0 {
+					s.broadcast("")
+				}
+			}
+		}
+	}()
 	s.startEvents()
 	srv := &http.Server{Addr: s.cfg.Addr, Handler: s.Handler()}
 	go func() {

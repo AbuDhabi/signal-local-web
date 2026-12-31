@@ -173,7 +173,15 @@ func (s *Store) applyDataMessage(dm *signal.DataMessage, author, chatID, directi
 		return true, s.Update(target)
 	}
 	if dm.IsExpirationUpdate {
-		return false, nil
+		// Disappearing-messages setting change for this chat
+		// (roadmap 4.9): record it; messages carry their own
+		// expiresInSeconds and are purged from their read/send time.
+		state := s.GetChatState(chatID)
+		if state.ExpiresInSeconds == dm.ExpiresInSeconds {
+			return false, nil
+		}
+		state.ExpiresInSeconds = dm.ExpiresInSeconds
+		return true, s.SetChatState(chatID, state)
 	}
 	if dm.GroupInfo != nil && dm.GroupInfo.Type == "UPDATE" && dm.Message == "" && len(dm.Attachments) == 0 {
 		return false, nil

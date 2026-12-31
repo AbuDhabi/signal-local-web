@@ -175,6 +175,31 @@ func TestApplyReactionAndDelete(t *testing.T) {
 	}
 }
 
+func TestPurgeExpired(t *testing.T) {
+	s, _ := New("")
+	s.Add([]signal.Message{
+		{ChatID: aliceUUID, Author: ownUUID, Text: "own", Timestamp: 1000, Direction: "outgoing", Status: "sent", ExpiresInSeconds: 10},
+		{ChatID: aliceUUID, Author: aliceUUID, Text: "read", Timestamp: 1000, Direction: "incoming", Status: "received", ExpiresInSeconds: 10},
+		{ChatID: aliceUUID, Author: aliceUUID, Text: "unread", Timestamp: 2000, Direction: "incoming", Status: "received", ExpiresInSeconds: 10},
+		{ChatID: aliceUUID, Author: aliceUUID, Text: "forever", Timestamp: 3000, Direction: "incoming", Status: "received"},
+	})
+	s.MarkRead(aliceUUID, 1000) // "read" read at 1000; "unread" (2000) not read
+	if n := s.PurgeExpired(11000); n != 2 {
+		t.Fatalf("expected 2 expired, got %d", n)
+	}
+	msgs := s.MessagesFor(aliceUUID)
+	if len(msgs) != 2 || msgs[0].Text != "unread" || msgs[1].Text != "forever" {
+		t.Fatalf("wrong survivors: %+v", msgs)
+	}
+	// Expiration-update records the chat setting.
+	res, _ := s.ApplyEnvelope(signal.Envelope{SourceUUID: aliceUUID, Timestamp: 12000, DataMessage: &signal.DataMessage{
+		Timestamp: 12000, ExpiresInSeconds: 60, IsExpirationUpdate: true,
+	}}, ownUUID)
+	if !res.Changed || s.GetChatState(aliceUUID).ExpiresInSeconds != 60 {
+		t.Fatalf("expiration update not recorded: %+v", res)
+	}
+}
+
 func TestApplyReceiptAndSyncRead(t *testing.T) {
 	s, _ := New("")
 	s.ApplyEnvelope(signal.Envelope{SourceUUID: ownUUID, Timestamp: 400, SyncMessage: &signal.SyncMessage{

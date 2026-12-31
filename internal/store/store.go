@@ -21,6 +21,9 @@ type ChatState struct {
 	Pinned    bool   `json:"pinned,omitempty"`
 	Archived  bool   `json:"archived,omitempty"`
 	Draft     string `json:"draft,omitempty"`
+	// ExpiresInSeconds is the chat's disappearing-messages setting
+	// (set by an expiration-update envelope, roadmap 4.9).
+	ExpiresInSeconds int `json:"expires_in_seconds,omitempty"`
 }
 
 // fileState is the on-disk JSON format: messages plus per-chat
@@ -249,6 +252,54 @@ func (s *Store) UnreadByAuthor(chatID string) map[string][]int64 {
 		out[m.Author] = append(out[m.Author], m.Timestamp)
 	}
 	return out
+}
+
+// PurgeExpired removes messages past their expiry (roadmap 4.9):
+// own messages count from sending, incoming ones from being read
+// (LastRead). Local copies of their attachments are deleted too.
+// Returns the number of messages removed.
+func (s *Store) PurgeExpired(now int64) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	kept := make([]signal.Message, 0, len(s.messages))
+	for _, m := range s.messages {
+		if m.ExpiresInSeconds <= 0 {
+			kept = append(kept, m)
+			continue
+		}
+		start := m.Timestamp
+		if m.Direction == "incoming" {
+			if s.chats[m.ChatID].LastRead < m.Timestamp {
+				kept = append(kept, m) // not read yet: expiry has not started
+				continue
+			}
+			start = s.chats[m.ChatID].LastRead
+		}
+		if start+int64(m.ExpiresInSeconds)*1000 <= now {
+			removed++
+			for _, att := range m.Attachments {
+				if att.LocalPath != "" {
+					_ = os.Remove(att.LocalPath)
+				}
+			}
+			continue
+		}
+		kept = append(kept, m)
+	}
+	if removed > 0 {
+		s.messages = kept
+		s.index = map[string]int{}
+		for i, m := range s.messages {
+			if m.ID != "" {
+				s.index[m.ID] = i
+			}
+		}
+		if s.path != "" {
+			_ = s.persistLocked()
+		}
+	}
+	return removed
 }
 
 // MessagesFor returns the messages in a chat, sorted by timestamp
