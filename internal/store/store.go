@@ -227,6 +227,30 @@ func (s *Store) MessagesFor(chatID string) []signal.Message {
 	return out
 }
 
+// MessagesWindow returns the last `limit` messages in a chat
+// (sorted ascending), optionally only those with Timestamp
+// strictly before `before` (for loading older messages on
+// scrolling up). limit <= 0 means all.
+func (s *Store) MessagesWindow(chatID string, limit int, before int64) []signal.Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]signal.Message, 0)
+	for _, m := range s.messages {
+		if m.ChatID != chatID {
+			continue
+		}
+		if before != 0 && m.Timestamp >= before {
+			continue
+		}
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Timestamp < out[j].Timestamp })
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out
+}
+
 // Conversations derives one entry per chat from stored messages,
 // most recent activity first. Unread counts incoming, non-deleted
 // messages after the chat's LastRead.

@@ -127,6 +127,23 @@ func TestPersistErrorReported(t *testing.T) {
 	}
 }
 
+func TestMessagesWindow(t *testing.T) {
+	s, err := New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := "22222222-2222-2222-2222-222222222222"
+	for i := 1; i <= 5; i++ {
+		s.Add([]signal.Message{{ChatID: chat, Author: chat, Text: "m", Timestamp: int64(i)}})
+	}
+	if got := s.MessagesWindow(chat, 2, 0); len(got) != 2 || got[0].Timestamp != 4 || got[1].Timestamp != 5 {
+		t.Fatalf("last 2 window: %+v", got)
+	}
+	if got := s.MessagesWindow(chat, 2, 4); len(got) != 2 || got[0].Timestamp != 2 || got[1].Timestamp != 3 {
+		t.Fatalf("before window: %+v", got)
+	}
+}
+
 func TestChatIDHelpers(t *testing.T) {
 	if signal.GroupChatID("a/b+c") != "group:a/b+c" || !signal.IsGroupChat("group:a/b+c") {
 		t.Fatal("group chat id helpers broken")

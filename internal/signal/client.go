@@ -23,6 +23,7 @@ type Client interface {
 	SendChat(ctx context.Context, chatID, text string, timestamp int64) error
 	// OwnUUID resolves the local account's UUID via getUserStatus.
 	OwnUUID(ctx context.Context) (string, error)
+	GetUserStatus(ctx context.Context, number string) (UserStatus, error)
 	Contacts(ctx context.Context, allRecipients bool) ([]Contact, error)
 	Groups(ctx context.Context) ([]Group, error)
 	SendSyncRequest(ctx context.Context) error
@@ -127,6 +128,9 @@ func (c *ClientImpl) OwnUUID(ctx context.Context) (string, error) {
 	c.ownUUID = st.UUID
 	c.ownMu.Unlock()
 	return st.UUID, nil
+}
+func (c *ClientImpl) GetUserStatus(ctx context.Context, number string) (UserStatus, error) {
+	return c.rpc.GetUserStatus(ctx, number)
 }
 func (c *ClientImpl) Contacts(ctx context.Context, allRecipients bool) ([]Contact, error) {
 	return c.rpc.ListContacts(ctx, allRecipients)

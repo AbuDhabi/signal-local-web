@@ -25,7 +25,7 @@ type Server struct {
 	store  *store.Store
 
 	mu   sync.Mutex
-	subs map[chan string]struct{}
+	subs map[chan broadcastEvent]struct{}
 
 	contactsMu  sync.Mutex
 	contacts    map[string]signal.Contact // by UUID
@@ -41,9 +41,15 @@ type Server struct {
 	eventsOnce sync.Once
 }
 
+// broadcastEvent is one UI refresh hint: which chat changed
+// ("" = everything changed, e.g. after a reconnect).
+type broadcastEvent struct {
+	ChatID string `json:"chat_id,omitempty"`
+}
+
 func New(cfg *config.Config, client signal.Client, st *store.Store) *Server {
 	return &Server{
-		cfg: cfg, client: client, store: st, subs: map[chan string]struct{}{},
+		cfg: cfg, client: client, store: st, subs: map[chan broadcastEvent]struct{}{},
 		contacts: map[string]signal.Contact{}, contactsByNo: map[string]signal.Contact{},
 		groups: map[string]signal.Group{},
 	}
@@ -62,6 +68,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/devices", s.handleDevices)
 	mux.HandleFunc("/api/conversations", s.handleConversations)
 	mux.HandleFunc("/api/messages", s.handleMessages)
+	mux.HandleFunc("/api/chat-state", s.handleChatState)
+	mux.HandleFunc("/api/contacts", s.handleContacts)
+	mux.HandleFunc("/api/user-status", s.handleUserStatus)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -98,7 +107,7 @@ func (s *Server) startEvents() {
 					log.Printf("apply envelope: %v", err)
 				}
 				if result.Changed {
-					s.broadcast("message")
+					s.broadcast(result.ChatID)
 				}
 				if result.ReloadContacts || result.ReloadGroups ||
 					(env.SourceUUID != "" && env.SourceUUID != ownUUID && !s.hasContact(env.SourceUUID)) {
@@ -196,12 +205,14 @@ func (s *Server) lookupGroup(groupID string) (signal.Group, bool) {
 	return g, ok
 }
 
-func (s *Server) broadcast(event string) {
+// broadcast tells UI subscribers which chat changed (""
+// means everything changed). The UI refreshes only that part.
+func (s *Server) broadcast(chatID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for ch := range s.subs {
 		select {
-		case ch <- event:
+		case ch <- broadcastEvent{ChatID: chatID}:
 		default: // drop if client is slow; next poll will retry
 		}
 	}
@@ -470,7 +481,110 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id query parameter required"})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.store.MessagesFor(chatID))
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := parseInt(raw); err == nil && n > 0 {
+			limit = int(n)
+			if limit > 500 {
+				limit = 500
+			}
+		}
+	}
+	var before int64
+	if raw := r.URL.Query().Get("before"); raw != "" {
+		if n, err := parseInt(raw); err == nil {
+			before = n
+		}
+	}
+	writeJSON(w, http.StatusOK, s.store.MessagesWindow(chatID, limit, before))
+}
+
+// handleChatState serves per-chat local state (draft, last read,
+// muted/pinned/archived). GET returns it; POST sets the draft
+// (composer) or the other flags.
+func (s *Server) handleChatState(w http.ResponseWriter, r *http.Request) {
+	chatID := r.URL.Query().Get("chat_id")
+	if chatID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id query parameter required"})
+		return
+	}
+	if r.Method == http.MethodPost {
+		var req struct {
+			Draft    *string `json:"draft,omitempty"`
+			Muted    *bool   `json:"muted,omitempty"`
+			Pinned   *bool   `json:"pinned,omitempty"`
+			Archived *bool   `json:"archived,omitempty"`
+		}
+		if err := decodeJSON(r, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+			return
+		}
+		state := s.store.GetChatState(chatID)
+		if req.Draft != nil {
+			state.Draft = *req.Draft
+		}
+		if req.Muted != nil {
+			state.Muted = *req.Muted
+		}
+		if req.Pinned != nil {
+			state.Pinned = *req.Pinned
+		}
+		if req.Archived != nil {
+			state.Archived = *req.Archived
+		}
+		if err := s.store.SetChatState(chatID, state); err != nil {
+			log.Printf("store persist error: %v", err)
+		}
+		writeJSON(w, http.StatusOK, state)
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.store.GetChatState(chatID))
+}
+
+// handleContacts returns the cached contacts for the new-chat
+// panel (loading them first if the cache is empty and the
+// daemon is up).
+func (s *Server) handleContacts(w http.ResponseWriter, r *http.Request) {
+	s.contactsMu.Lock()
+	empty := len(s.contacts) == 0
+	s.contactsMu.Unlock()
+	if empty && s.client.Available() {
+		s.loadContactsGroups(r.Context())
+	}
+	s.contactsMu.Lock()
+	out := make([]signal.Contact, 0, len(s.contacts))
+	for _, c := range s.contacts {
+		out = append(out, c)
+	}
+	s.contactsMu.Unlock()
+	writeJSON(w, http.StatusOK, out)
+}
+
+// handleUserStatus looks up a typed phone number with
+// getUserStatus (new-chat panel: is it on Signal, and what is
+// its UUID?).
+func (s *Server) handleUserStatus(w http.ResponseWriter, r *http.Request) {
+	number := r.URL.Query().Get("number")
+	if number == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "number query parameter required"})
+		return
+	}
+	st, err := s.client.GetUserStatus(r.Context(), number)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func parseInt(raw string) (int64, error) {
+	var n int64
+	_, err := fmt.Sscanf(raw, "%d", &n)
+	return n, err
 }
 
 // nextSendTimestamp picks a send timestamp strictly in the past
@@ -537,7 +651,7 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		if err := s.store.Update(msg); err != nil {
 			log.Printf("store persist error: %v", err)
 		}
-		s.broadcast("message")
+		s.broadcast(req.ChatID)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
@@ -545,20 +659,21 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.Update(msg); err != nil {
 		log.Printf("store persist error: %v", err)
 	}
-	s.broadcast("message")
+	s.broadcast(req.ChatID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
 }
 
 // handleEvents streams a Server-Sent Events feed. The UI uses it only
-// as a "refresh now" hint; message bodies are fetched via /api/messages,
-// so no message content is pushed over SSE.
+// as a "refresh now" hint naming the chat that changed; message
+// bodies are fetched via /api/messages, so no message content is
+// pushed over SSE.
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "SSE unsupported", http.StatusInternalServerError)
 		return
 	}
-	ch := make(chan string, 4)
+	ch := make(chan broadcastEvent, 4)
 	s.mu.Lock()
 	s.subs[ch] = struct{}{}
 	s.mu.Unlock()
@@ -577,7 +692,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case event := <-ch:
-			fmt.Fprintf(w, "event: %s\ndata: {}\n\n", event)
+			data, _ := json.Marshal(event)
+			fmt.Fprintf(w, "event: message\ndata: %s\n\n", data)
 			flusher.Flush()
 		}
 	}

@@ -34,6 +34,12 @@ func (f *fakeClient) SendChat(_ context.Context, chatID, text string, _ int64) e
 func (f *fakeClient) OwnUUID(_ context.Context) (string, error) {
 	return "11111111-1111-1111-1111-111111111111", nil
 }
+func (f *fakeClient) GetUserStatus(_ context.Context, number string) (signal.UserStatus, error) {
+	if number == "+12025550102" {
+		return signal.UserStatus{UUID: "22222222-2222-2222-2222-222222222222", IsRegistered: true}, nil
+	}
+	return signal.UserStatus{IsRegistered: false}, nil
+}
 func (f *fakeClient) Contacts(_ context.Context, _ bool) ([]signal.Contact, error) {
 	return []signal.Contact{
 		{Number: "+12025550102", UUID: "22222222-2222-2222-2222-222222222222", Name: "Alice Fake", NickName: "Alice"},
@@ -185,6 +191,91 @@ func TestNextSendTimestampUniqueAndPast(t *testing.T) {
 		if ts >= time.Now().UnixMilli() {
 			t.Fatalf("timestamp %d must be strictly in the past", ts)
 		}
+	}
+}
+
+func TestMessagesPaginationAndChatState(t *testing.T) {
+	h := setup(t)
+	// Seed 3 messages via /api/send is slow; use the store directly
+	// through a fresh server is overkill — instead verify limit
+	// behaviour on the one sent message from TestHealthAndSend style.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(`{"chat_id":"22222222-2222-2222-2222-222222222222","text":"hi"}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("send: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/messages?chat_id=22222222-2222-2222-2222-222222222222&limit=1", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	h.ServeHTTP(rec, req)
+	var msgs []signal.Message
+	if err := json.NewDecoder(rec.Body).Decode(&msgs); err != nil || len(msgs) != 1 {
+		t.Fatalf("limit=1 should return 1 message: %+v %v", msgs, err)
+	}
+	// before= the message's timestamp excludes it.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/messages?chat_id=22222222-2222-2222-2222-222222222222&before=" + strings.TrimSpace(fmt.Sprint(msgs[0].Timestamp)), nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	h.ServeHTTP(rec, req)
+	var older []signal.Message
+	if err := json.NewDecoder(rec.Body).Decode(&older); err != nil || len(older) != 0 {
+		t.Fatalf("before should exclude the newest: %+v %v", older, err)
+	}
+	// Draft round-trip.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/chat-state?chat_id=22222222-2222-2222-2222-222222222222", strings.NewReader(`{"draft":"unsent"}`))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("chat-state POST: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/chat-state?chat_id=22222222-2222-2222-2222-222222222222", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	h.ServeHTTP(rec, req)
+	var state store.ChatState
+	if err := json.NewDecoder(rec.Body).Decode(&state); err != nil || state.Draft != "unsent" {
+		t.Fatalf("chat-state GET draft: %+v %v", state, err)
+	}
+}
+
+func TestContactsAndUserStatus(t *testing.T) {
+	h := setup(t)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/contacts", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	h.ServeHTTP(rec, req)
+	var contacts []signal.Contact
+	if err := json.NewDecoder(rec.Body).Decode(&contacts); err != nil || len(contacts) == 0 {
+		t.Fatalf("contacts: %+v %v", contacts, err)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/user-status?number=%2B12025550102", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	h.ServeHTTP(rec, req)
+	var st signal.UserStatus
+	if err := json.NewDecoder(rec.Body).Decode(&st); err != nil || !st.IsRegistered || st.UUID != "22222222-2222-2222-2222-222222222222" {
+		t.Fatalf("user-status registered: %+v %v", st, err)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/user-status?number=%2B12025550199", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "127.0.0.1:8080"
+	h.ServeHTTP(rec, req)
+	var st2 signal.UserStatus
+	if err := json.NewDecoder(rec.Body).Decode(&st2); err != nil || st2.IsRegistered {
+		t.Fatalf("user-status unregistered: %+v %v", st2, err)
 	}
 }
 
