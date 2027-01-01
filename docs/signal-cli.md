@@ -84,7 +84,8 @@ and make the fake daemon follow.
   name must be query-escaped: an unescaped comma would end the header.
 - `getAvatar` has separate pictures for `contact`, `profile` and `groupId`.
   Most people have only a `profile` one. "Could not find avatar" means there
-  is none; any other error may pass.
+  is none; any other error may pass. For a `profile` it first refreshes a
+  profile older than six hours from Signal's servers, which can take seconds.
 - Style names in `textStyles` are in capitals. Offsets of styles and mentions
   count UTF-16 units, as JavaScript does.
 - `readMessages` in a sync message names the author of each message, not the

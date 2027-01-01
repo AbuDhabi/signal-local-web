@@ -183,6 +183,7 @@ export function dialog(title, content, buttons, { check, cancel = "Cancel" } = {
 // --- avatars ---
 
 const withoutPicture = new Set();
+const newPictures = new Map(); // id -> how many new pictures there were
 let pictureVersion = 0;
 
 // forgetPictures has all avatars asked for again when next drawn.
@@ -201,19 +202,35 @@ export const colour = (id) => "hsl(" + hue(id) + " 45% 42%)";
 
 // avatar shows initials and, when there is one, the picture over them.
 export function avatar(id, name, large) {
-  const node = h("span", { class: "avatar" + (large ? " large" : ""), "aria-hidden": "true" }, initials(name));
+  const node = h("span", { class: "avatar" + (large ? " large" : ""), "data-avatar": id, "aria-hidden": "true" }, initials(name));
   node.style.background = colour(id);
-  if (!withoutPicture.has(id)) {
-    node.append(h("img", {
-      alt: "",
-      src: "/api/avatar?chat_id=" + encodeURIComponent(id) + "&v=" + pictureVersion,
-      onerror: (e) => {
-        withoutPicture.add(id);
-        e.target.remove();
-      },
-    }));
-  }
+  if (!withoutPicture.has(id)) addPicture(node, id);
   return node;
+}
+
+// The version is there because the browser may still have an old picture.
+const pictureURL = (id) => "/api/avatar?chat_id=" + encodeURIComponent(id) + "&v=" + pictureVersion + "." + (newPictures.get(id) || 0);
+
+function addPicture(node, id) {
+  const src = pictureURL(id);
+  node.append(h("img", {
+    alt: "",
+    src,
+    onerror: (e) => { // also for "no picture (yet)"
+      if (src === pictureURL(id)) withoutPicture.add(id);
+      e.target.remove();
+    },
+  }));
+}
+
+// newPicture puts a chat's new picture wherever it is on screen.
+export function newPicture(id) {
+  withoutPicture.delete(id);
+  newPictures.set(id, (newPictures.get(id) || 0) + 1);
+  for (const node of document.querySelectorAll('.avatar[data-avatar="' + CSS.escape(id) + '"]')) {
+    node.querySelector("img")?.remove();
+    addPicture(node, id);
+  }
 }
 
 // avatarKey changes when an avatar has to be drawn again.

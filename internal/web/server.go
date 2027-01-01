@@ -46,14 +46,17 @@ type Server struct {
 	lastSendTimestamp int64
 
 	avatarMu sync.Mutex
-	avatars  map[string][]byte // chat id -> picture, nil = has none
+	avatars  map[string]picture // by chat id
+	// avatarSlots limits how many pictures are asked for at a time.
+	avatarSlots chan struct{}
 }
 
 // broadcastEvent tells the page what to refresh. It never carries
 // message content.
 type broadcastEvent struct {
 	// Kind is "chat" (messages of ChatID changed), "names" (contacts or
-	// groups changed), "status" (see /api/status) or "typing".
+	// groups changed), "picture" (ChatID has another one), "status" (see
+	// /api/status) or "typing".
 	Kind   string `json:"kind"`
 	ChatID string `json:"chat_id,omitempty"`
 	// New means that a new message arrived that deserves a notification.
@@ -66,7 +69,7 @@ func New(cfg *config.Config, client signal.Client, st *store.Store) *Server {
 	s := &Server{
 		cfg: cfg, client: client, store: st, accountName: cfg.Account,
 		subs:    map[chan broadcastEvent]struct{}{},
-		avatars: map[string][]byte{},
+		avatars: map[string]picture{}, avatarSlots: make(chan struct{}, 4),
 	}
 	s.directory.asked = map[string]time.Time{}
 	if uuid := st.OwnUUID(cfg.Account); uuid != "" {

@@ -134,9 +134,12 @@ func (s *Server) loadDirectory() {
 		}
 	}
 	if changed {
-		// Pictures may have changed along with the names.
+		// Pictures may have changed along with the names. The old ones
+		// stay until then.
 		s.avatarMu.Lock()
-		s.avatars = map[string][]byte{}
+		for chatID, p := range s.avatars {
+			s.avatars[chatID] = picture{data: p.data}
+		}
 		s.avatarMu.Unlock()
 		s.broadcast(broadcastEvent{Kind: "names"})
 	}

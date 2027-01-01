@@ -381,7 +381,7 @@ function attachmentFor(m, a, index) {
     return box;
   };
   if (PICTURES.includes(type)) {
-    const img = h("img", { src: url, alt: a.caption || name });
+    const img = h("img", { loading: "lazy", src: url, alt: a.caption || name });
     if (a.width > 0 && a.height > 0) {
       // Takes its place before it is loaded.
       const scale = Math.min(1, 320 / a.width, 320 / a.height);

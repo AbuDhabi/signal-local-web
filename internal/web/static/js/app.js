@@ -1,6 +1,6 @@
 import { state, setting, conversation } from "./state.js";
 import { api, merged, chatQuery } from "./api.js";
-import { el, icon, menu, forgetPictures } from "./dom.js";
+import { el, icon, menu, forgetPictures, newPicture } from "./dom.js";
 import { bindChatList, loadConversations, renderConversations, clearSearch } from "./chatlist.js";
 import { bindMessages, openMessages, refreshMessages, showMessage, setTyping, atEnd, render } from "./messages.js";
 import { bindComposer, openComposer, stopTyping, cancelBar } from "./composer.js";
@@ -84,6 +84,7 @@ async function refreshAll() {
 async function onEvent(event) {
   switch (event.kind) {
     case "typing": setTyping(event.chat_id, event.author, Boolean(event.typing)); return;
+    case "picture": newPicture(event.chat_id); return;
     case "status": loadStatus(); return;
     case "names": await loadStatus(); loadNames(); return;
     case "chat":

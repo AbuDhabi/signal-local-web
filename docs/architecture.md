@@ -36,7 +36,10 @@
 5. **Names:** contacts and groups are loaded when the daemon comes up, and
    again after sync events, group changes, timer changes and messages from
    someone unknown. A failed load keeps the old lists. The page is told
-   only when something really changed.
+   only when something really changed. Pictures are loaded in the
+   background when first asked for, a few at a time: signal-cli may have to
+   fetch them, and a browser opens only six connections, so nothing that
+   the page waits for may depend on Signal's servers without need.
 6. **Link / register / verify:** CLI subprocesses, because a daemon for one
    account does not offer these. On success the account is saved to the
    settings and the daemon starts.

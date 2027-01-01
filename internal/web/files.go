@@ -108,37 +108,64 @@ func (s *Server) handleAttachment(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
-// handleAvatar serves a chat's picture. 404 means that there is none.
+// picture is what we know of a chat's picture.
+type picture struct {
+	data  []byte    // nil = there is none, as far as we know
+	askAt time.Time // when to ask signal-cli again
+}
+
+// handleAvatar serves a chat's picture, or 204 when there is none (yet).
+// It never waits for signal-cli, which may have to ask Signal's servers:
+// a browser opens only six connections to us, and with all of them
+// waiting for pictures nothing else would load. The page gets a
+// "picture" event when there is a new one.
 func (s *Server) handleAvatar(w http.ResponseWriter, r *http.Request) {
 	chatID := chatIDParam(w, r)
 	if chatID == "" {
 		return
 	}
 	s.avatarMu.Lock()
-	data, known := s.avatars[chatID]
-	s.avatarMu.Unlock()
-	if !known {
-		var err error
-		data, err = s.client.GetAvatar(r.Context(), chatID)
-		if err != nil && !errors.Is(err, signal.ErrNoAvatar) {
-			// Not remembered: it may work next time.
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		if !avatarTypes[http.DetectContentType(data)] {
-			data = nil
-		}
-		s.avatarMu.Lock()
-		s.avatars[chatID] = data
-		s.avatarMu.Unlock()
+	p := s.avatars[chatID]
+	if time.Now().After(p.askAt) {
+		p.askAt = time.Now().Add(6 * time.Hour) // signal-cli keeps a profile as long
+		s.avatars[chatID] = p
+		go s.loadAvatar(chatID)
 	}
-	if data == nil {
-		writeError(w, http.StatusNotFound, "no avatar")
+	s.avatarMu.Unlock()
+	if p.data == nil {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	w.Header().Set("Content-Type", http.DetectContentType(data))
+	w.Header().Set("Content-Type", http.DetectContentType(p.data))
 	w.Header().Set("Cache-Control", "private, max-age=300")
-	_, _ = w.Write(data)
+	_, _ = w.Write(p.data)
+}
+
+// loadAvatar asks signal-cli for a picture, a few at a time, and tells
+// the page if it is not the one we had.
+func (s *Server) loadAvatar(chatID string) {
+	s.avatarSlots <- struct{}{}
+	defer func() { <-s.avatarSlots }()
+	ctx, cancel := s.operation()
+	defer cancel()
+	data, err := s.client.GetAvatar(ctx, chatID)
+	if !avatarTypes[http.DetectContentType(data)] {
+		data = nil
+	}
+	s.avatarMu.Lock()
+	p := s.avatars[chatID]
+	changed := false
+	if err != nil && !errors.Is(err, signal.ErrNoAvatar) {
+		p.askAt = time.Now().Add(time.Minute) // it may work next time
+	} else if changed = !bytes.Equal(p.data, data); changed {
+		p.data = data
+	}
+	s.avatars[chatID] = p
+	s.avatarMu.Unlock()
+	if changed {
+		s.broadcast(broadcastEvent{Kind: "picture", ChatID: chatID})
+	}
 }
 
 // handleUpload stores a file under data_dir/attachments and returns its

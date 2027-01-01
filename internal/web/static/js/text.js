@@ -56,7 +56,16 @@ export const plainText = (m, nameOf) => pieces(m.text || "", [], m.mentions, nam
 
 const DAY = 24 * 60 * 60 * 1000;
 const startOfDay = (ts) => new Date(ts).setHours(0, 0, 0, 0);
-const format = (ts, options) => new Date(ts).toLocaleString(undefined, options);
+
+// format writes a time in the browser's language. The formatters are
+// kept: making one takes far longer than using it.
+const formatters = new Map();
+function format(ts, options) {
+  const key = JSON.stringify(options);
+  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(undefined, options));
+  return formatters.get(key).format(ts);
+}
+
 const sameYear = (a, b) => new Date(a).getFullYear() === new Date(b).getFullYear();
 
 export const clock = (ts) => format(ts, { hour: "numeric", minute: "2-digit" });

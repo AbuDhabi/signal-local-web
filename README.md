@@ -123,8 +123,8 @@ Bodies are JSON and unknown fields are refused. Errors are
 | `/api/group` | POST | `{action, chat_id?, name?, members?}` — `create`, `rename`, `add` or `leave`; returns the details. |
 | `/api/search` | GET | `?q=` — messages in all chats that contain the text. |
 | `/api/attachment` | GET | `?message_id=&index=` — common image, audio and video types are shown inline, everything else is a download. |
-| `/api/avatar` | GET | `?chat_id=` — profile or group picture; 404 when there is none. |
-| `/api/events` | GET | SSE for the page: `{kind, chat_id, …}` with kind `chat`, `names`, `status` or `typing`. No message text. |
+| `/api/avatar` | GET | `?chat_id=` — profile or group picture; 204 when there is none, or none yet (then a `picture` event follows). |
+| `/api/events` | GET | SSE for the page: `{kind, chat_id, …}` with kind `chat`, `names`, `picture`, `status` or `typing`. No message text. |
 
 ## Development
 

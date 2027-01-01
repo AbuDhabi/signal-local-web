@@ -461,6 +461,7 @@ func TestReadSendsReceiptPerAuthor(t *testing.T) {
 	ts.store.Add([]signal.Message{incoming("group:g1", alice, 10, "a"), incoming("group:g1", bob, 20, "b"), incoming("group:g1", alice, 30, "c")})
 	for i := 0; i < 2; i++ { // the second time there is nothing to do
 		ts.post("/api/read", map[string]any{"chat_id": "group:g1"}, http.StatusOK)
+		waitFor(t, "the receipts", func() bool { return ts.client.count("receipt") >= 2 })
 		if ts.client.count("receipt "+alice+" [10 30] read") != 1 || ts.client.count("receipt "+bob+" [20] read") != 1 || ts.client.count("receipt") != 2 {
 			t.Fatalf("one receipt per author expected: %v", ts.client.calls)
 		}
@@ -906,32 +907,73 @@ func (z *zeros) Read(p []byte) (int, error) {
 
 func TestAvatars(t *testing.T) {
 	ts := newTestServer(t)
-	broken := true
+	png := []byte("\x89PNG\x0D\x0A\x1A\x0A one")
+	broken, slow := true, make(chan struct{})
 	ts.client.onAvatar = func(chatID string) ([]byte, error) {
+		<-slow
+		ts.client.mu.Lock()
+		defer ts.client.mu.Unlock()
 		switch {
 		case chatID == alice && broken:
 			return nil, errors.New("daemon down")
 		case chatID == alice:
-			return []byte("RIFF\x00\x00\x00\x00WEBPVP8 "), nil
+			return png, nil
 		case chatID == bob:
 			return []byte("<svg onload=alert(1)>"), nil
 		}
 		return nil, signal.ErrNoAvatar
 	}
-	code := func(chatID string) int {
-		return ts.do(context.Background(), http.MethodGet, "/api/avatar?chat_id="+chatID, "", nil).Code
+	get := func(chatID string) *httptest.ResponseRecorder {
+		return ts.do(context.Background(), http.MethodGet, "/api/avatar?chat_id="+chatID, "", nil)
 	}
-	if c := code(alice); c != http.StatusBadGateway {
-		t.Fatalf("a failure is not \"no picture\": %d", c)
-	}
-	broken = false
+	events := ts.subscribe()
+	// Nobody waits for signal-cli, and it is asked once per chat.
 	for i := 0; i < 2; i++ {
-		if a, b, c := code(alice), code(bob), code("group:g1"); a != 200 || b != 404 || c != 404 {
-			t.Fatalf("avatars: %d %d %d", a, b, c)
+		for _, chatID := range []string{alice, bob, "group:g1"} {
+			if rec := get(chatID); rec.Code != http.StatusNoContent {
+				t.Fatalf("not loaded yet: %d", rec.Code)
+			}
 		}
 	}
-	if n := ts.client.count("avatar"); n != 4 {
-		t.Fatalf("answers must be remembered: %d calls", n)
+	close(slow)
+	idle := func() bool { return ts.client.count("avatar") >= 3 && len(ts.avatarSlots) == 0 }
+	waitFor(t, "the pictures", idle)
+	if n := ts.client.count("avatar"); n != 3 || len(events) != 0 {
+		t.Fatalf("%d calls, %d events", n, len(events))
+	}
+	// A failure is asked about again after a while; what is known is not.
+	ts.client.set(func() { broken = false })
+	ts.avatarMu.Lock()
+	wait := time.Until(ts.avatars[alice].askAt)
+	ts.avatars[alice] = picture{}
+	ts.avatarMu.Unlock()
+	if wait > time.Minute {
+		t.Fatalf("a failure is not \"no picture\": next try in %s", wait)
+	}
+	get(alice)
+	get(bob)
+	waitFor(t, "the picture", func() bool { return len(events) == 1 })
+	if e := <-events; e.Kind != "picture" || e.ChatID != alice {
+		t.Fatalf("event: %+v", e)
+	}
+	if rec := get(alice); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), png) || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("picture: %d %v", rec.Code, rec.Header())
+	}
+	if a, b := get(bob).Code, ts.client.count("avatar"); a != http.StatusNoContent || b != 4 {
+		t.Fatalf("a picture must not be a document: %d, %d calls", a, b)
+	}
+	// After a change of names the old picture stays until the new one is there.
+	ts.client.set(func() { ts.client.contacts = ts.client.contacts[:2]; png = append([]byte{}, append(png, '2')...) })
+	ts.reloadDirectory()
+	if e := <-events; e.Kind != "names" {
+		t.Fatalf("event: %+v", e)
+	}
+	if rec := get(alice); rec.Code != http.StatusOK {
+		t.Fatalf("the old picture should still be served: %d", rec.Code)
+	}
+	waitFor(t, "the new picture", func() bool { return len(events) == 1 })
+	if rec := get(alice); !bytes.HasSuffix(rec.Body.Bytes(), []byte("2")) {
+		t.Fatalf("new picture: %q", rec.Body)
 	}
 }
 

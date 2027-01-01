@@ -52,13 +52,16 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 	if unread != nil {
 		s.broadcast(broadcastEvent{Kind: "chat", ChatID: req.ChatID})
 	}
-	ctx, cancel := s.operation()
-	defer cancel()
-	for author, timestamps := range unread {
-		if err := s.client.SendReceipt(ctx, author, timestamps, "read"); err != nil {
-			log.Printf("send read receipt: %v", err)
+	// Receipts go out over the network; the page need not wait for them.
+	go func() {
+		ctx, cancel := s.operation()
+		defer cancel()
+		for author, timestamps := range unread {
+			if err := s.client.SendReceipt(ctx, author, timestamps, "read"); err != nil {
+				log.Printf("send read receipt: %v", err)
+			}
 		}
-	}
+	}()
 	writeJSON(w, http.StatusOK, map[string]string{"status": "read"})
 }
 
