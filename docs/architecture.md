@@ -49,6 +49,12 @@
    `send`/`sendReaction`/`remoteDelete`; disappearing messages
    are purged from send/read time; formatting (styles/mentions)
    is applied in the browser as DOM nodes.
+7. **Managing chats:** avatars via `getAvatar` (cached, initials
+   fallback); details panel from the contacts/groups cache; local
+   pin/mute/archive flags; block/unblock; group create/rename/
+   add/leave via `updateGroup`/`quitGroup`; text search; a settings
+   screen (devices read-only, theme, notifications); keyboard
+   shortcuts (Escape, Ctrl/Cmd+K, arrow keys).
 
 ## Design decisions
 

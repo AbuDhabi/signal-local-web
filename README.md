@@ -112,6 +112,11 @@ missing from an existing file fall back to the defaults. See
 | `/api/edit` | POST | `{chat_id, timestamp, text}` — edit one of our messages (24 h limit). |
 | `/api/delete` | POST | `{chat_id, timestamp, scope: "everyone"|"me"}` — delete for everyone (24 h limit) or locally only. |
 | `/api/events` | GET | SSE "refresh" hint (and typing hints) when new messages arrive. |
+| `/api/avatar` | GET | `?chat_id=` — avatar via `getAvatar` (cached; 404 when none). |
+| `/api/chat-details` | GET | `?chat_id=` — contact/group details for the details panel. |
+| `/api/block` | POST | `{chat_id, blocked}` — block/unblock a chat. |
+| `/api/group` | POST | `{action: "create"|"rename"|"add"|"leave", group_id?, name?, members?}` — group management (test groups only). |
+| `/api/search` | GET | `?q=` — search message text across all chats. |
 
 ## Development
 
