@@ -15,6 +15,7 @@ import { bindComposer, loadDraft } from "./composer.js";
 import { bindSetup, loadStatus } from "./setup.js";
 import { bindNewChat } from "./newchat.js";
 import { bindDetails, closeDetails } from "./details.js";
+import { bindChatFlags, refreshFlagButtons } from "./chatflags.js";
 
 export async function selectChat(chatID) {
   state.selectedChat = chatID;
@@ -26,6 +27,7 @@ export async function selectChat(chatID) {
   el("chat-type").textContent = state.chatType === "group" ? "Group" : state.chatType === "self" ? "Note to Self" : "";
   await loadMessages({ initial: true });
   await loadDraft(chatID);
+  refreshFlagButtons();
   await markReadIfFocused();
 }
 
@@ -103,6 +105,7 @@ el("back-btn").addEventListener("click", () => {
 
 bindNotifications();
 bindDetails();
+bindChatFlags();
 bindChatList(selectChat);
 bindFilter(el("chat-filter"));
 bindMessagesScroll();

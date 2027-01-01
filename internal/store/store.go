@@ -358,7 +358,11 @@ func (s *Store) Conversations() []signal.Conversation {
 			byChat[m.ChatID] = c
 		}
 		c.Count++
-		if m.Direction == "incoming" && !m.Deleted && m.Timestamp > s.chats[m.ChatID].LastRead {
+		cs := s.chats[m.ChatID]
+		c.Pinned = cs.Pinned
+		c.Muted = cs.Muted
+		c.Archived = cs.Archived
+		if m.Direction == "incoming" && !m.Deleted && m.Timestamp > cs.LastRead {
 			c.Unread++
 		}
 		if m.Timestamp >= c.LastAt {
@@ -374,6 +378,11 @@ func (s *Store) Conversations() []signal.Conversation {
 	for _, c := range byChat {
 		out = append(out, *c)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].LastAt > out[j].LastAt })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Pinned != out[j].Pinned {
+			return out[i].Pinned
+		}
+		return out[i].LastAt > out[j].LastAt
+	})
 	return out
 }

@@ -51,9 +51,17 @@ export function renderConversations() {
   const scrollTop = list.parentElement ? list.parentElement.scrollTop : 0;
   list.innerHTML = "";
   const q = state.filterText.toLowerCase();
+  let archivedHeadingAdded = false;
   for (const c of state.conversations) {
     const hay = ((c.name || "") + " " + c.chat_id + " " + (c.last_text || "")).toLowerCase();
     if (q && !hay.includes(q)) continue;
+    if (c.archived && !archivedHeadingAdded) {
+      const heading = document.createElement("li");
+      heading.className = "archived-heading";
+      heading.textContent = "Archived";
+      list.appendChild(heading);
+      archivedHeadingAdded = true;
+    }
     const li = document.createElement("li");
     li.className = "chat-row" + (c.chat_id === state.selectedChat ? " selected" : "");
     li.dataset.chatId = c.chat_id;

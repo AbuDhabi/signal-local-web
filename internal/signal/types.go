@@ -58,6 +58,9 @@ type Conversation struct {
 	LastAt   int64  `json:"last_at"`
 	Count    int    `json:"count"`
 	Unread   int    `json:"unread,omitempty"`
+	Pinned   bool   `json:"pinned,omitempty"`
+	Muted    bool   `json:"muted,omitempty"`
+	Archived bool   `json:"archived,omitempty"`
 }
 
 // Device mirrors the daemon JSON-RPC `listDevices` result

@@ -127,6 +127,7 @@ body {
 #details-panel { position: relative; padding: 1rem; border-bottom: 1px solid var(--border); background: var(--surface); }
 #details-panel.hidden { display: none; }
 #details-close { position: absolute; top: 0.5rem; right: 0.5rem; }
+.archived-heading { color: var(--muted); font-size: 0.85em; padding: 0.5rem; list-style: none; }
 .bubble-timer { font-size: 0.75em; margin-left: 0.5rem; }
 .mention { font-weight: bold; }
 .spoiler { background: currentColor; color: transparent; border-radius: 0.25rem; }
