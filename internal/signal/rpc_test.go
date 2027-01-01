@@ -30,7 +30,7 @@ func mockDaemon(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		switch req.Method {
 		case "send":
-			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{"timestamp":1700000000000},"id":"signal-local-web"}`))
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{"timestamp":1700000000000,"results":[{"type":"SUCCESS"}]},"id":"signal-local-web"}`))
 		case "listDevices":
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":[{"id":1,"name":"cli","createdTimestamp":1700000000000,"lastSeenTimestamp":1700000000000}],"id":"signal-local-web"}`))
 		case "listContacts":
@@ -38,7 +38,7 @@ func mockDaemon(t *testing.T) *httptest.Server {
 		case "listGroups":
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":[{"id":"g1","name":"Fake Group","description":"Fake","isMember":true,"members":[{"number":"+12025550102","uuid":"22222222-2222-2222-2222-222222222222","isAdmin":false}]}],"id":"signal-local-web"}`))
 		case "getUserStatus":
-			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{"uuid":"11111111-1111-1111-1111-111111111111","isRegistered":true},"id":"signal-local-web"}`))
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":[{"recipient":"+12025550199","number":"+12025550199","uuid":null,"isRegistered":false},{"recipient":"+12025550101","number":"+12025550101","uuid":"11111111-1111-1111-1111-111111111111","isRegistered":true}],"id":"signal-local-web"}`))
 		default:
 			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","error":{"code":-32600,"message":"unknown method"},"id":"signal-local-web"}`))
 		}
@@ -58,8 +58,8 @@ func TestDaemonSendAndDevices(t *testing.T) {
 	if !d.Available() {
 		t.Fatal("daemon should answer /api/v1/check")
 	}
-	if err := d.SendMessage(context.Background(), "22222222-2222-2222-2222-222222222222", "", SendRequest{Text: "hi"}); err != nil {
-		t.Fatalf("SendMessage: %v", err)
+	if ts, err := d.SendMessage(context.Background(), "22222222-2222-2222-2222-222222222222", "", SendRequest{Text: "hi"}); err != nil || ts != 1700000000000 {
+		t.Fatalf("SendMessage must return the timestamp: %d %v", ts, err)
 	}
 	devs, err := d.Devices(context.Background())
 	if err != nil {
@@ -99,12 +99,63 @@ func TestSendMessageAddressing(t *testing.T) {
 		{"group:a/b+c", `"groupId":"a/b+c"`},
 		{own, `"noteToSelf":true`},
 	} {
-		if err := d.SendMessage(context.Background(), tc.chat, own, SendRequest{Text: "hi", Timestamp: 123}); err != nil {
+		if _, err := d.SendMessage(context.Background(), tc.chat, own, SendRequest{Text: "hi", Timestamp: 123}); err != nil {
 			t.Fatalf("SendMessage %s: %v", tc.chat, err)
 		}
 		if !strings.Contains(lastParams, tc.want) || !strings.Contains(lastParams, `"timestamp":123`) {
 			t.Fatalf("chat %s: params %s missing %s / timestamp", tc.chat, lastParams, tc.want)
 		}
+	}
+}
+
+// rpcServer answers every call through answer, which gets the method
+// and parameters and returns the "result" or "error" member.
+func rpcServer(t *testing.T, answer func(method string, params map[string]any) string) *DaemonClient {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":"x",` + answer(req.Method, req.Params) + `}`))
+	}))
+	t.Cleanup(srv.Close)
+	return NewDaemonClient(strings.TrimPrefix(srv.URL, "http://"), 5*time.Second)
+}
+
+func TestEditSendsNoTimestamp(t *testing.T) {
+	d := rpcServer(t, func(_ string, params map[string]any) string {
+		if _, both := params["timestamp"]; both || params["editTimestamp"] == nil {
+			t.Errorf("an edit must send editTimestamp only: %v", params)
+		}
+		return `"result":{"timestamp":222,"results":[]}`
+	})
+	ts, err := d.SendMessage(context.Background(), "alice", "", SendRequest{Text: "new", Timestamp: 1, EditTimestamp: 111})
+	if err != nil || ts != 222 {
+		t.Fatalf("edit must return the new version's timestamp: %d %v", ts, err)
+	}
+}
+
+func TestGetAvatarFallsBackToProfile(t *testing.T) {
+	noAvatar := `"error":{"code":-1,"message":"Could not find avatar"}`
+	d := rpcServer(t, func(_ string, params map[string]any) string {
+		if params["profile"] == "alice" {
+			return `"result":{"data":"aGk="}`
+		}
+		if params["contact"] == "broken" {
+			return `"error":{"code":-32603,"message":"An error occurred reading avatar"}`
+		}
+		return noAvatar
+	})
+	if data, err := d.GetAvatar(context.Background(), "alice"); err != nil || string(data) != "hi" {
+		t.Fatalf("profile picture: %q %v", data, err)
+	}
+	if _, err := d.GetAvatar(context.Background(), "bob"); err != ErrNoAvatar {
+		t.Fatalf("no picture must be ErrNoAvatar, got %v", err)
+	}
+	if _, err := d.GetAvatar(context.Background(), "broken"); err == nil || err == ErrNoAvatar {
+		t.Fatalf("another failure must not look like \"no picture\", got %v", err)
 	}
 }
 
@@ -119,6 +170,9 @@ func TestDaemonContactsGroupsAndUserStatus(t *testing.T) {
 	groups, err := d.ListGroups(context.Background())
 	if err != nil || len(groups) != 1 || groups[0].ID != "g1" || groups[0].Name != "Fake Group" || len(groups[0].Members) != 1 {
 		t.Fatalf("ListGroups: %+v %v", groups, err)
+	}
+	if st, err := d.GetUserStatus(context.Background(), "+12025550199"); err != nil || st.UUID != "" || st.IsRegistered {
+		t.Fatalf("number not on Signal: %+v %v", st, err)
 	}
 	st, err := d.GetUserStatus(context.Background(), "+12025550101")
 	if err != nil || st.UUID != "11111111-1111-1111-1111-111111111111" || !st.IsRegistered {
@@ -145,10 +199,10 @@ func TestSubscribeEventsSendsLastEventIDZero(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	d := NewDaemonClient(strings.TrimPrefix(srv.URL, "http://"), 5*time.Second)
-	got := make(chan Envelope, 1)
+	got := make(chan Envelope, 10)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- d.SubscribeEvents(ctx, func(env Envelope) { got <- env }) }()
+	go func() { done <- d.SubscribeEvents(ctx, "", func(_ string, env Envelope) { got <- env }) }()
 	select {
 	case env := <-got:
 		if env.DataMessage == nil || env.DataMessage.Message != "hello" || env.SourceNumber != "+12025550102" {
@@ -170,6 +224,43 @@ func TestSubscribeEventsSendsLastEventIDZero(t *testing.T) {
 	defer mu.Unlock()
 	if firstLastEventID != "0" {
 		t.Fatalf("first Last-Event-ID should be %q, got %q", "0", firstLastEventID)
+	}
+}
+
+// An event that was cut off halfway must be asked for again, and the
+// next connection continues after the last one that was handled.
+func TestEventCutOffIsNotSkipped(t *testing.T) {
+	event := func(id, text string) string {
+		return "id:" + id + "\nevent:receive\ndata:{\"envelope\":{\"timestamp\":1,\"dataMessage\":{\"message\":\"" + text + "\"}}}\n"
+	}
+	asked := make(chan string, 10)
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.Header.Get("Last-Event-ID")
+		if n++; n == 1 {
+			_, _ = w.Write([]byte(event("7-1", "one") + "\n" + event("7-2", "two"))) // no blank line: incomplete
+		} else {
+			_, _ = w.Write([]byte(event("7-2", "two") + "\n"))
+		}
+	}))
+	defer srv.Close()
+	d := NewDaemonClient(strings.TrimPrefix(srv.URL, "http://"), 5*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	got := make(chan string, 10)
+	go d.SubscribeEvents(ctx, "7-0", func(id string, env Envelope) { got <- id + " " + env.DataMessage.Message })
+	for _, want := range []string{"7-1 one", "7-2 two"} {
+		select {
+		case g := <-got:
+			if g != want {
+				t.Fatalf("got %q, want %q", g, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%q did not arrive", want)
+		}
+	}
+	if a, b := <-asked, <-asked; a != "7-0" || b != "7-1" {
+		t.Fatalf("Last-Event-ID: %q then %q", a, b)
 	}
 }
 

@@ -28,10 +28,17 @@ type Message struct {
 	// EditTimestamps lists every edit version's timestamp (the
 	// message's original timestamp plus each edit's). Lookups by
 	// timestamp match the original or any edit timestamp.
-	EditTimestamps   []int64 `json:"edit_timestamps,omitempty"`
-	Deleted          bool    `json:"deleted,omitempty"`
-	ExpiresInSeconds int     `json:"expires_in_seconds,omitempty"`
-	ViewOnce         bool    `json:"view_once,omitempty"`
+	EditTimestamps []int64 `json:"edit_timestamps,omitempty"`
+	Deleted        bool    `json:"deleted,omitempty"`
+	// Kind is empty for an ordinary message, KindInfo for a line about
+	// the chat itself (never unread) and KindCall for a call.
+	Kind             string `json:"kind,omitempty"`
+	ExpiresInSeconds int    `json:"expires_in_seconds,omitempty"`
+	// ExpireStart is when the disappearing-messages countdown started
+	// (milliseconds): the send time for our own messages, the moment of
+	// reading for others. 0 = not started. Never changed once set.
+	ExpireStart int64 `json:"expire_start,omitempty"`
+	ViewOnce    bool  `json:"view_once,omitempty"`
 	// Mentions and TextStyles are UTF-16 ranges applied by the
 	// frontend (roadmap 4.10).
 	Mentions   []Mention   `json:"mentions,omitempty"`
@@ -41,6 +48,12 @@ type Message struct {
 	Sticker *Sticker `json:"sticker,omitempty"`
 }
 
+// Message kinds other than an ordinary message.
+const (
+	KindInfo = "info"
+	KindCall = "call"
+)
+
 // ReactionEntry is one active reaction on a stored message.
 type ReactionEntry struct {
 	Author string `json:"author"`
@@ -49,7 +62,8 @@ type ReactionEntry struct {
 
 // Conversation summarizes one chat, most recent activity first.
 // Name and Type are enriched by the web layer from contacts/groups
-// (roadmap 2.5); the store derives the rest from messages.
+// (roadmap 2.5), LastText is made ready to show there too; the store
+// derives the rest from messages.
 type Conversation struct {
 	ChatID   string `json:"chat_id"`
 	Name     string `json:"name,omitempty"`
@@ -61,6 +75,9 @@ type Conversation struct {
 	Pinned   bool   `json:"pinned,omitempty"`
 	Muted    bool   `json:"muted,omitempty"`
 	Archived bool   `json:"archived,omitempty"`
+	Blocked  bool   `json:"blocked,omitempty"`
+	// Last is the newest message, for building LastText.
+	Last Message `json:"-"`
 }
 
 // Device mirrors the daemon JSON-RPC `listDevices` result
@@ -72,8 +89,11 @@ type Device struct {
 	LastSeen int64  `json:"lastSeenTimestamp,omitempty"`
 }
 
-// UserStatus is the daemon's `getUserStatus` result.
+// UserStatus is one entry of the daemon's `getUserStatus` result, which
+// is a list. UUID is empty (null) when the number is not on Signal.
 type UserStatus struct {
+	Recipient    string `json:"recipient,omitempty"`
+	Number       string `json:"number,omitempty"`
 	UUID         string `json:"uuid"`
 	IsRegistered bool   `json:"isRegistered"`
 }

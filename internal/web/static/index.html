@@ -4,114 +4,88 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Signal — Local Web</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/styles.css">
+<script src="/static/js/theme.js"></script>
 </head>
 <body>
-<div id="banner" class="banner" hidden role="status">Daemon disconnected.</div>
-<div id="layout">
-  <aside id="chat-pane" aria-label="Conversations">
-    <header class="pane-header">
-      <h1>Signal — Local Web</h1>
-      <div id="status" class="status" aria-live="polite">Loading…</div>
-      <button id="refresh" type="button">Refresh</button>
-      <button id="notifications-btn" type="button" aria-pressed="false">Enable notifications</button>
-      <button id="settings-btn" type="button">Settings</button>
-    </header>
-    <input id="chat-filter" type="search" placeholder="Filter chats…" aria-label="Filter chats">
-    <input id="global-search" type="search" placeholder="Search messages…" aria-label="Search messages">
-    <ul id="search-results"></ul>
-    <button id="new-chat-btn" type="button">New chat</button>
-    <button id="create-group-btn" type="button">Create group</button>
-    <div id="new-chat-panel" class="hidden" aria-label="New chat">
-      <input id="new-chat-search" type="search" placeholder="Search contacts…" aria-label="Search contacts">
-      <button id="new-chat-lookup" type="button">Look up number</button>
-      <ul id="new-chat-list"></ul>
-      <p id="new-chat-result" class="result" aria-live="polite"></p>
+<div id="banner" role="status" hidden></div>
+
+<div id="layout" hidden>
+  <aside id="chat-pane" aria-label="Chats">
+    <div id="chat-list">
+      <header class="pane-header">
+        <h1>Signal</h1>
+        <button id="new-chat-btn" class="icon-btn" type="button" aria-label="New chat" title="New chat"></button>
+        <button id="main-menu" class="icon-btn" type="button" aria-label="Menu" title="Menu" aria-haspopup="menu"></button>
+      </header>
+      <input id="search" type="search" placeholder="Search" aria-label="Search chats and messages">
+      <ul id="conversations"></ul>
     </div>
-    <ul id="conversations"></ul>
+    <div id="new-chat-panel" hidden></div>
   </aside>
 
-  <section id="chat-view" aria-label="Messages">
-    <header class="pane-header chat-header">
-      <button id="back-btn" type="button" aria-label="Back to chat list">←</button>
-      <h2 id="peer-heading" role="button" tabindex="0" aria-label="Chat details">Select a conversation</h2>
-      <span id="chat-type"></span>
-      <button id="pin-btn" type="button" aria-pressed="false">Pin</button>
-      <button id="mute-btn" type="button" aria-pressed="false">Mute</button>
-      <button id="archive-btn" type="button" aria-pressed="false">Archive</button>
-      <button id="block-btn" type="button">Block</button>
-    </header>
-    <div id="details-panel" class="hidden" aria-label="Chat details">
-      <button id="details-close" type="button" aria-label="Close details">×</button>
-      <div id="details-body"></div>
+  <main id="chat-view">
+    <div id="welcome">
+      <img src="/static/icon.svg" alt="" width="72" height="72">
+      <p>Choose a chat, or start a new one.</p>
     </div>
-    <div id="messages-scroll">
-      <div id="messages-list"></div>
-    </div>
-    <button id="jump-newest" type="button" hidden>Jump to newest</button>
-    <div id="typing-indicator" hidden aria-live="polite"></div>
-    <div id="attachment-previews" aria-label="Pending attachments"></div>
-    <div id="reply-bar" hidden>
-      <span id="reply-bar-text"></span>
-      <button id="reply-cancel" type="button">Cancel reply</button>
-    </div>
-    <form id="send-form">
-      <label class="visually-hidden" for="send-text">Message</label>
-      <textarea id="send-text" placeholder="Type a message…" rows="1"></textarea>
-      <label class="visually-hidden" for="attach-file">Attach file</label>
-      <input id="attach-file" type="file" aria-label="Attach file">
-      <button type="submit">Send</button>
-    </form>
-    <p id="send-result" class="result" aria-live="polite"></p>
-  </section>
+    <section id="chat" aria-label="Messages">
+      <header class="pane-header">
+        <button id="back-btn" class="icon-btn" type="button" aria-label="Back to the chats" title="Back"></button>
+        <button id="chat-title" type="button" title="Details"></button>
+        <button id="chat-menu" class="icon-btn" type="button" aria-label="Chat menu" title="Chat menu" aria-haspopup="menu"></button>
+      </header>
+      <div id="messages-scroll" tabindex="0" role="log" aria-label="Messages">
+        <div id="messages-list"></div>
+        <div id="typing" role="status" hidden></div>
+      </div>
+      <div id="below-messages">
+        <button id="jump-newest" type="button" aria-label="Jump to the newest message" title="Jump to the newest message" hidden></button>
+        <div id="upload-status" role="status" hidden></div>
+        <div id="composer-bar" hidden></div>
+        <div id="attachment-previews"></div>
+        <p id="composer-notice" hidden></p>
+        <form id="send-form">
+          <input id="attach-file" type="file" multiple hidden>
+          <button id="attach-btn" class="icon-btn" type="button" aria-label="Attach files" title="Attach files"></button>
+          <textarea id="send-text" placeholder="Message" aria-label="Message" rows="1" dir="auto"></textarea>
+          <button id="send-btn" type="submit" aria-label="Send" title="Send"></button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <aside id="details-panel" aria-label="Details" hidden></aside>
 </div>
 
-<section id="settings-panel" class="hidden" aria-label="Settings">
-  <button id="settings-close" type="button" aria-label="Close settings">×</button>
-  <h2>Settings</h2>
-  <h3>Linked devices</h3>
-  <ul id="devices-list"></ul>
-  <label>Theme
-    <select id="theme-select" aria-label="Theme">
-      <option value="auto">Auto (system)</option>
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
-    </select>
-  </label>
-  <label><input id="notifications-toggle" type="checkbox"> Browser notifications</label>
-</section>
-
-<section id="setup" class="panel hidden" aria-label="Account setup">
-  <h2>Account setup</h2>
-  <p><strong>Existing account (phone / Signal Desktop):</strong> use <em>Link</em> below — it adds this web client as a linked device and does <em>not</em> re-register your number. <strong>New number only:</strong> use Register, then enter the SMS verification PIN.</p>
+<section id="setup" aria-label="Account setup" hidden>
+  <div id="setup-close"></div>
+  <h1>Link this computer to your Signal account</h1>
+  <p>It becomes a linked device, like Signal Desktop. Your phone and its number stay as they are.</p>
   <form id="link-form">
-    <label>Device name
-      <input id="link-name" type="text" placeholder="web" value="web">
-    </label>
-    <button type="submit">Link device</button>
+    <label>Name of this device <input id="link-name" type="text" value="web" maxlength="50"></label>
+    <button class="btn primary" type="submit">Show QR code</button>
   </form>
-  <div id="link-qr" aria-label="QR code to scan"></div>
-  <p id="link-uri" class="result" aria-live="polite"></p>
-  <p id="link-status" class="result" aria-live="polite"></p>
-  <form id="register-form">
-    <label>Phone number (E.164, new number only)
-      <input id="register-number" type="tel" placeholder="+12025550101" required>
-    </label>
-    <label>Captcha token (optional, only if registration demands one)
-      <input id="register-captcha" type="text" placeholder="signalcaptcha://…">
-    </label>
-    <button type="submit">Register</button>
-  </form>
-  <form id="verify-form">
-    <label>Verification PIN
-      <input id="verify-pin" type="text" inputmode="numeric" placeholder="123456" required>
-    </label>
-    <button type="submit">Verify</button>
-  </form>
-  <p id="setup-result" class="result" aria-live="polite"></p>
-  <p>After linking (or verifying), the server saves the account itself and starts the daemon — no restart needed.</p>
+  <div id="link-qr"></div>
+  <p id="link-result" role="status"></p>
+  <details>
+    <summary>I have a new number</summary>
+    <p><strong>Only for a number that is not used with Signal yet.</strong> Registering a number logs out the phone that uses it.</p>
+    <form id="register-form">
+      <label>Phone number, with + and country code <input id="register-number" type="tel" placeholder="+12025550101" required></label>
+      <label>Captcha token, only if Signal asks for one <input id="register-captcha" type="text" placeholder="signalcaptcha://…"></label>
+      <button class="btn" type="submit">Register</button>
+      <p id="register-result" role="status"></p>
+    </form>
+    <form id="verify-form">
+      <label>Code from the text message <input id="verify-pin" type="text" inputmode="numeric" placeholder="123456" required></label>
+      <button class="btn" type="submit">Verify</button>
+    </form>
+  </details>
 </section>
 
+<div id="toast" role="alert" popover="manual"></div>
 <script type="module" src="/static/js/app.js"></script>
 </body>
 </html>

@@ -63,7 +63,7 @@ func TestRegisterWithCaptcha(t *testing.T) {
 	if err := c.Register(context.Background(), "+12025550102", "signalcaptcha://token"); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	if got := readArgs(t, bin); got != "-a +12025550102 --captcha signalcaptcha://token register" {
+	if got := readArgs(t, bin); got != "-a +12025550102 register --captcha signalcaptcha://token" {
 		t.Fatalf("unexpected args: %q", got)
 	}
 	if c.RegisteredNumber() != "+12025550102" {

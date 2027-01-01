@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,15 +22,16 @@ import (
 // See the local checkout's man/signal-cli.1.adoc.
 type RegistrationCLI struct {
 	Command []string // invocation prefix, e.g. flatpak run org.asamk.SignalCli
-	Account string   // configured account, used for verify when nothing was registered
 	DataDir string
 	Timeout time.Duration
 
+	mu             sync.Mutex
+	account        string // configured account, used for verify when nothing was registered
 	lastRegistered string // number most recently registered via Register
 }
 
 func NewRegistrationCLI(command []string, account, dataDir string, timeout time.Duration) *RegistrationCLI {
-	return &RegistrationCLI{Command: command, Account: account, DataDir: dataDir, Timeout: timeout}
+	return &RegistrationCLI{Command: command, account: account, DataDir: dataDir, Timeout: timeout}
 }
 
 // Register runs `signal-cli -a <number> register` (with --captcha
@@ -39,27 +41,42 @@ func (c *RegistrationCLI) Register(ctx context.Context, number, captcha string) 
 	if !validRecipient(number) {
 		return fmt.Errorf("invalid number %q", number)
 	}
-	var args []string
+	args := []string{"register"}
 	if captcha != "" {
-		args = []string{"--captcha", captcha}
+		// An option of register, so it comes after it.
+		args = append(args, "--captcha", captcha)
 	}
-	args = append(args, "register")
 	// register selects the account itself with -a; no --number flag exists.
 	if _, err := c.run(ctx, number, args...); err != nil {
 		return err
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.lastRegistered = number
 	return nil
 }
 
 // RegisteredNumber returns the number most recently registered, or "".
-func (c *RegistrationCLI) RegisteredNumber() string { return c.lastRegistered }
+func (c *RegistrationCLI) RegisteredNumber() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lastRegistered
+}
+
+// SetAccount changes the configured account.
+func (c *RegistrationCLI) SetAccount(account string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.account = account
+}
 
 func (c *RegistrationCLI) Verify(ctx context.Context, pin string) error {
+	c.mu.Lock()
 	account := c.lastRegistered
 	if account == "" {
-		account = c.Account
+		account = c.account
 	}
+	c.mu.Unlock()
 	if account == "" {
 		return errors.New("no account configured in settings.json")
 	}

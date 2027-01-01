@@ -1,22 +1,26 @@
-// Shared UI state between modules.
+// What several modules need to know.
 export const state = {
-  selectedChat: null,
-  chatType: "",
+  chat: null, // id of the open chat
+  details: null, // its /api/chat-details, null while loading
   conversations: [],
-  messages: [],
-  contacts: [], // cached /api/contacts for author names
-  contactNames: new Map(), // uuid/number -> display name
-  loadingOlder: false,
-  atBottom: true,
-  filterText: "",
-  draftTimer: null,
-  typingChat: null,
-  typingAuthor: "",
-  typingTimer: null,
-  typingLastSent: 0,
-  typingActive: false,
-  pendingAttachments: [], // {file, url} pending upload before sending
-  replyQuote: null, // {author, id, text} quoted message for the next send
-  ownUUID: "",
-  notificationsEnabled: false,
+  people: [], // /api/contacts
+  names: new Map(), // person id or phone number -> name
+  status: {}, // /api/status
 };
+
+export const isSelf = (id) => Boolean(id) && (id === state.status.ownUuid || id === state.status.account);
+
+export function personName(id) {
+  if (isSelf(id)) return "You";
+  return state.names.get(id) || (String(id).startsWith("+") ? id : "Unknown");
+}
+
+export const conversation = (chatID) => state.conversations.find((c) => c.chat_id === chatID);
+
+export function setting(name, value) {
+  try {
+    if (value === undefined) return localStorage.getItem(name);
+    localStorage.setItem(name, value);
+  } catch (e) { /* no storage: settings last until the page is closed */ }
+  return value === undefined ? null : value;
+}

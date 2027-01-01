@@ -1,148 +1,136 @@
-import { state } from "./state.js";
-import { api, el } from "./api.js";
+import { state, setting, conversation } from "./state.js";
+import { api, merged, chatQuery } from "./api.js";
+import { el, icon, menu, forgetPictures } from "./dom.js";
+import { bindChatList, loadConversations, renderConversations, clearSearch } from "./chatlist.js";
+import { bindMessages, openMessages, refreshMessages, showMessage, setTyping, atEnd, render } from "./messages.js";
+import { bindComposer, openComposer, stopTyping, cancelBar } from "./composer.js";
+import { bindDetails, setDetails, refreshDetails, renderHeader, showPanel } from "./details.js";
+import { bindNewChat, showNewChat, newGroup } from "./newchat.js";
+import { bindSetup, loadStatus, connected } from "./setup.js";
+import { openSettings, notificationsOn } from "./settings.js";
 
-// Mark the selected chat read when the window is focused: the
-// server advances last-read and sends one receipt per author.
-async function markReadIfFocused() {
-  if (!state.selectedChat || !document.hasFocus()) return;
+// openChat shows a chat; with a target ({id, timestamp}) at that message.
+async function openChat(chatID, target) {
+  if (chatID === state.chat) {
+    if (target) showMessage(target);
+    return;
+  }
+  stopTyping();
+  state.chat = chatID;
+  state.details = null;
+  renderHeader();
+  renderConversations();
+  openComposer(chatID);
+  // Details first where possible: they have the name and the draft.
+  api("/api/chat-details?" + chatQuery(chatID)).then((details) => {
+    if (state.chat !== chatID) return;
+    setDetails(details);
+    openComposer(chatID, details.draft);
+  }, () => {});
+  if (matchMedia("(min-width: 720px)").matches) el("send-text").focus();
+  await openMessages(chatID, target);
+  if (state.chat === chatID) markRead(true);
+}
+
+function closeChat() {
+  const chatID = state.chat;
+  stopTyping();
+  state.chat = state.details = null;
+  showPanel(false);
+  renderHeader();
+  renderConversations();
+  const row = el("conversations").querySelector('[data-chat="' + CSS.escape(chatID) + '"]');
+  (row || el("search")).focus();
+}
+
+// markRead marks the open chat read when someone is looking at its end.
+function markRead(opened) {
+  const c = conversation(state.chat);
+  if (!c || !c.unread || !document.hasFocus() || (!opened && !atEnd())) return;
+  api("/api/read", { chat_id: state.chat }).catch(() => {}); // the next time
+}
+
+function notify(chatID) {
+  if (document.hasFocus() || !notificationsOn()) return;
+  const c = conversation(chatID);
+  const n = new Notification(c ? c.name : "Signal", { body: "New message", tag: chatID, icon: "/static/icon.svg" });
+  n.onclick = () => {
+    window.focus();
+    openChat(chatID);
+    n.close();
+  };
+}
+
+const loadNames = merged(async () => {
   try {
-    await api("/api/read", { method: "POST", body: JSON.stringify({ chat_id: state.selectedChat }) });
-  } catch (e) { /* read marking is best-effort */ }
-}
-import { bindChatList, bindFilter, loadConversations } from "./chatlist.js";
-import { bindMessagesScroll, loadMessages, showTyping, hideTyping } from "./messages.js";
-import { bindComposer, loadDraft } from "./composer.js";
-import { bindSetup, loadStatus } from "./setup.js";
-import { bindNewChat } from "./newchat.js";
-import { bindDetails, closeDetails } from "./details.js";
-import { bindChatFlags, refreshFlagButtons } from "./chatflags.js";
-import { bindSearch } from "./search.js";
-import { bindSettings } from "./settings.js";
-
-export async function selectChat(chatID) {
-  state.selectedChat = chatID;
-  document.body.classList.add("chat-open");
-  await loadConversations();
-  const found = state.conversations.find((c) => c.chat_id === chatID);
-  state.chatType = found ? found.type || "" : "";
-  el("peer-heading").textContent = found ? (found.name || chatID) : chatID;
-  el("chat-type").textContent = state.chatType === "group" ? "Group" : state.chatType === "self" ? "Note to Self" : "";
-  await loadMessages({ initial: true });
-  await loadDraft(chatID);
-  refreshFlagButtons();
-  await markReadIfFocused();
-}
-
-function notifyNewMessage(chatID) {
-  if (!state.notificationsEnabled || !document.hidden || !("Notification" in window)) return;
-  const conv = state.conversations.find((c) => c.chat_id === chatID);
-  if (conv && conv.muted) return;
-  if (Notification.permission !== "granted") return;
-  const n = new Notification(conv ? (conv.name || chatID) : chatID, { body: "New message" });
-  n.onclick = () => { selectChat(chatID); };
-}
-
-async function bindNotifications() {
-  const btn = el("notifications-btn");
-  if (!btn) return;
-  try { state.notificationsEnabled = localStorage.getItem("notifications") === "1"; } catch (e) { /* no storage */ }
-  btn.textContent = state.notificationsEnabled ? "Notifications on" : "Enable notifications";
-  btn.setAttribute("aria-pressed", String(state.notificationsEnabled));
-  btn.addEventListener("click", async () => {
-    if (state.notificationsEnabled) {
-      state.notificationsEnabled = false;
-      try { localStorage.setItem("notifications", "0"); } catch (e) { /* no storage */ }
-    } else {
-      if ("Notification" in window && Notification.permission === "granted") {
-        state.notificationsEnabled = true;
-      } else if ("Notification" in window) {
-        try { state.notificationsEnabled = (await Notification.requestPermission()) === "granted"; } catch (e) { state.notificationsEnabled = false; }
-      }
-      if (state.notificationsEnabled) {
-        try { localStorage.setItem("notifications", "1"); } catch (e) { /* no storage */ }
-      }
-    }
-    btn.textContent = state.notificationsEnabled ? "Notifications on" : "Enable notifications";
-    btn.setAttribute("aria-pressed", String(state.notificationsEnabled));
-  });
-}
+    state.people = await api("/api/contacts");
+  } catch (e) {
+    return;
+  }
+  state.names = new Map();
+  for (const p of state.people) for (const id of [p.id, p.number]) if (id) state.names.set(id, p.name);
+  forgetPictures();
+  loadConversations();
+  refreshDetails();
+  render();
+});
 
 async function refreshAll() {
   await loadStatus();
-  await loadConversations();
-  if (state.selectedChat) await loadMessages({ preserve: true });
+  await Promise.all([loadNames(), loadConversations(), refreshMessages()]);
+  markRead();
 }
 
-try {
+async function onEvent(event) {
+  switch (event.kind) {
+    case "typing": setTyping(event.chat_id, event.author, Boolean(event.typing)); return;
+    case "status": loadStatus(); return;
+    case "names": await loadStatus(); loadNames(); return;
+    case "chat":
+      await Promise.all([loadConversations(), event.chat_id === state.chat && refreshMessages()]);
+      if (event.new) notify(event.chat_id);
+      if (event.chat_id === state.chat) markRead();
+  }
+}
+
+// listen follows the server's events. Every new connection refreshes
+// everything, because something may have been missed.
+function listen() {
   const events = new EventSource("/api/events");
-  // A (re)connection refreshes everything, including after a
-  // reconnect where events may have been missed.
   events.addEventListener("open", refreshAll);
-  events.addEventListener("message", async (e) => {
-    let chatID = "";
-    try {
-      const ev = JSON.parse(e.data);
-      chatID = ev.chat_id || "";
-      if (ev.typing_action === "STARTED") showTyping(chatID, ev.typing_author || "");
-      else if (ev.typing_action === "STOPPED") hideTyping();
-      if (ev.typing_action) return; // typing only updates the indicator
-    } catch (err) { /* legacy ping */ }
-    if (chatID) notifyNewMessage(chatID);
-    if (chatID && chatID !== state.selectedChat) {
-      await loadConversations();
-      return;
-    }
-    await loadConversations();
-    if (state.selectedChat) {
-      await loadMessages({ preserve: true });
-      await markReadIfFocused();
-    }
+  events.addEventListener("message", (e) => onEvent(JSON.parse(e.data)));
+  events.addEventListener("error", () => {
+    connected(false);
+    if (events.readyState === EventSource.CLOSED) setTimeout(listen, 3000); // the browser gave up
   });
-} catch (e) { /* polling fallback: refresh button */ }
+}
 
-el("refresh").addEventListener("click", refreshAll);
-el("back-btn").addEventListener("click", () => {
-  document.body.classList.remove("chat-open");
-});
-
-bindNotifications();
-bindDetails();
-bindChatFlags();
-bindSearch(selectChat);
-bindSettings();
-bindChatList(selectChat);
-bindFilter(el("chat-filter"));
-bindMessagesScroll();
+bindChatList(openChat);
+bindMessages(() => markRead());
 bindComposer();
+bindDetails(openChat);
+bindNewChat(openChat);
 bindSetup();
-bindNewChat(selectChat);
 
-// Keep the daemon banner current without disturbing the chat.
-window.addEventListener("focus", markReadIfFocused);
+el("back-btn").append(icon("back"));
+el("back-btn").addEventListener("click", closeChat);
+el("main-menu").append(icon("more"));
+el("main-menu").addEventListener("click", () => menu(el("main-menu"), "Menu", [["New group", newGroup], ["Settings", openSettings]]));
+el("jump-newest").append(icon("down"));
+window.addEventListener("focus", () => markRead());
 
-// Keyboard (roadmap 5.8): Escape closes panels, Ctrl/Cmd+K
-// focuses search, "/" focuses the chat filter.
 document.addEventListener("keydown", (e) => {
+  // Menus and dialogs handle their own Escape.
+  if (document.querySelector("dialog[open], .popup")) return;
+  const writing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
   if (e.key === "Escape") {
-    closeDetails();
-    const settings = el("settings-panel");
-    if (settings) settings.classList.add("hidden");
-    const panel = el("new-chat-panel");
-    if (panel) panel.classList.add("hidden");
-    return;
-  }
-  const typing = document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    // One thing at a time, the innermost first.
+    cancelBar() || showPanel(false) || showNewChat(false) || clearSearch();
+  } else if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !writing)) {
     e.preventDefault();
-    const search = el("global-search");
-    if (search) search.focus();
-  } else if (e.key === "/" && !typing) {
-    e.preventDefault();
-    const filter = el("chat-filter");
-    if (filter) filter.focus();
+    showNewChat(false);
+    el("search").focus();
   }
 });
-setInterval(loadStatus, 15000);
 
-loadStatus();
-loadConversations();
+listen();

@@ -6,13 +6,16 @@ import "strings"
 // (JsonContact in signal-cli), limited to the fields the
 // UI needs.
 type Contact struct {
-	Number     string   `json:"number,omitempty"`
-	UUID       string   `json:"uuid,omitempty"`
-	Name       string   `json:"name,omitempty"`
-	NickName   string   `json:"nickName,omitempty"`
-	Profile    *Profile `json:"profile,omitempty"`
-	IsBlocked  bool     `json:"isBlocked,omitempty"`
-	IsArchived bool     `json:"isArchived,omitempty"`
+	Number    string   `json:"number,omitempty"`
+	UUID      string   `json:"uuid,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	NickName  string   `json:"nickName,omitempty"`
+	Profile   *Profile `json:"profile,omitempty"`
+	IsBlocked bool     `json:"isBlocked,omitempty"`
+	IsHidden  bool     `json:"isHidden,omitempty"` // removed from the contact list
+	// ExpirationTime is the chat's disappearing-messages timer in
+	// seconds (0 = off). signal-cli applies it by itself when sending.
+	ExpirationTime int `json:"messageExpirationTime,omitempty"`
 }
 
 // Profile is a contact's profile (JsonContact.Profile).
@@ -46,13 +49,15 @@ func DisplayName(c Contact) string {
 // Group mirrors the daemon's `listGroups` result, limited to
 // the fields the UI needs.
 type Group struct {
-	ID          string               `json:"id"`
-	Name        string               `json:"name,omitempty"`
-	Description string               `json:"description,omitempty"`
-	IsMember    bool                 `json:"isMember"`
-	IsBlocked   bool                 `json:"isBlocked,omitempty"`
-	Members     []GroupMember        `json:"members,omitempty"`
-	Admins      []GroupMemberAddress `json:"admins,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	IsMember    bool   `json:"isMember"`
+	IsBlocked   bool   `json:"isBlocked,omitempty"`
+	// ExpirationTime: see Contact.
+	ExpirationTime int                  `json:"messageExpirationTime,omitempty"`
+	Members        []GroupMember        `json:"members,omitempty"`
+	Admins         []GroupMemberAddress `json:"admins,omitempty"`
 }
 
 // GroupMember is one member of a group (number and UUID).

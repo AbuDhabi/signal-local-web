@@ -1,79 +1,111 @@
-import { api, el, setResult } from "./api.js";
+import { state } from "./state.js";
+import { api, attempt } from "./api.js";
+import { el, h, icon, iconButton, avatar, dialog, toast } from "./dom.js";
 
-function contactName(c) {
-  return c.nickName || c.name ||
-    (c.profile ? (c.profile.givenName + " " + c.profile.familyName).trim() : "") ||
-    c.number || c.uuid || "Unknown";
+const matches = (p, q) => (p.name + " " + (p.number || "")).toLowerCase().includes(q.toLowerCase());
+const contacts = () => state.people.filter((p) => !p.self && !p.hidden && p.name !== "Unknown");
+
+// pickPeople asks for some contacts, and for a name too when withName.
+// Resolves to {name, members} or null.
+export async function pickPeople(title, button, withName, filter = () => true) {
+  const people = contacts().filter(filter);
+  const chosen = new Set();
+  const name = h("input", { type: "text", placeholder: "Group name", "aria-label": "Group name", maxlength: "100" });
+  const search = h("input", { type: "search", placeholder: "Search contacts", "aria-label": "Search contacts" });
+  const rows = people.map((p) => ({
+    p,
+    node: h("li", null, h("label", { class: "person" },
+      h("input", { type: "checkbox", onchange: (e) => (e.target.checked ? chosen.add(p.id) : chosen.delete(p.id)) }),
+      avatar(p.id, p.name), h("span", null, p.name, p.number && h("small", null, p.number)))),
+  }));
+  search.addEventListener("input", () => {
+    for (const { p, node } of rows) node.hidden = !matches(p, search.value.trim());
+  });
+  const body = h("div", { class: "picker" }, withName && name, people.length > 8 && search,
+    people.length ? h("ul", { class: "people" }, rows.map((r) => r.node)) : h("p", null, "There is nobody to add."));
+  const check = () => {
+    const problem = withName && !name.value.trim() ? "Give the group a name." : !chosen.size ? "Choose someone first." : "";
+    if (problem) toast(problem);
+    return !problem;
+  };
+  const done = await dialog(title, body, [[button, "yes", "primary"]], { check });
+  return done ? { name: name.value.trim(), members: [...chosen] } : null;
 }
 
-export function bindNewChat(selectChat) {
-  const btn = el("new-chat-btn");
-  const panel = el("new-chat-panel");
-  const search = el("new-chat-search");
-  const list = el("new-chat-list");
-  const lookupBtn = el("new-chat-lookup");
-  const result = el("new-chat-result");
-  if (!btn || !panel || !search || !list) return;
-  let contacts = [];
+let openChat = () => {};
+let groups = [];
+const search = h("input", { type: "search", placeholder: "Name or phone number", "aria-label": "Name or phone number", oninput: render });
+const list = h("ul", { class: "people" });
 
-  async function loadContacts() {
-    try { contacts = await (await api("/api/contacts")).json(); } catch (e) { contacts = []; }
-    renderList();
+// showNewChat opens or closes the list of people to write to, in place
+// of the chat list. Returns whether it was open.
+export function showNewChat(show) {
+  const panel = el("new-chat-panel");
+  const before = !panel.hidden;
+  panel.hidden = !show;
+  el("chat-list").hidden = show;
+  if (show) {
+    search.value = "";
+    render();
+    search.focus();
+    api("/api/groups").then((result) => {
+      groups = result;
+      render();
+    }, () => {});
+  } else if (before) {
+    el("new-chat-btn").focus();
   }
-  function renderList() {
-    list.innerHTML = "";
-    const q = search.value.toLowerCase();
-    for (const c of contacts) {
-      const hay = (contactName(c) + " " + (c.number || "") + " " + (c.uuid || "")).toLowerCase();
-      if (q && !hay.includes(q)) continue;
-      const li = document.createElement("li");
-      li.setAttribute("role", "button");
-      li.tabIndex = 0;
-      li.textContent = contactName(c) + (c.number ? " — " + c.number : "");
-      li.addEventListener("click", () => {
-        if (c.uuid) selectChat(c.uuid);
-      });
-      list.appendChild(li);
-    }
+  return before;
+}
+
+function choose(chatID) {
+  showNewChat(false);
+  openChat(chatID);
+}
+
+export async function newGroup() {
+  const chosen = await pickPeople("New group", "Create", true);
+  if (!chosen) return;
+  const group = await attempt("Could not create the group", "/api/group", { action: "create", ...chosen });
+  if (group) choose(group.chat_id);
+}
+
+async function lookUp(number, button) {
+  button.disabled = true;
+  const st = await attempt("Could not look up the number", "/api/user-status?number=" + encodeURIComponent(number));
+  button.disabled = false;
+  if (!st) return;
+  if (st.isRegistered && st.uuid) choose(st.uuid);
+  else toast(number + " is not on Signal.");
+}
+
+function render() {
+  const heading = (text) => h("li", { class: "heading" }, text);
+  const row = (picture, name, about, onclick) => h("li", null, h("button", { class: "person", onclick },
+    picture, h("span", null, name, about && h("small", null, about))));
+  const plain = (name) => h("span", { class: "avatar plain" }, icon(name));
+  const person = (p) => row(avatar(p.id, p.name), p.name, p.number, () => choose(p.id));
+
+  const q = search.value.trim();
+  const number = q.replace(/[\s()./-]/g, "");
+  const people = state.people.filter((p) => p.self).map((p) => ({ ...p, name: "Note to Self" })).concat(contacts()).filter((p) => matches(p, q));
+  const inGroups = groups.filter((g) => matches(g, q));
+  const rows = [];
+  if (!q) rows.push(row(plain("group"), "New group", "", newGroup));
+  if (/^\+[1-9]\d{7,14}$/.test(number)) {
+    if (!people.some((p) => p.number === number)) rows.push(row(plain("search"), "Find " + number, "", (e) => lookUp(number, e.currentTarget)));
+  } else if (/^\d{6,}$/.test(number)) {
+    rows.push(heading("Start the number with + and the country code."));
   }
-  btn.addEventListener("click", () => {
-    panel.classList.toggle("hidden");
-    if (!panel.classList.contains("hidden")) loadContacts();
-  });
-  const createBtn = el("create-group-btn");
-  if (createBtn) {
-    createBtn.addEventListener("click", async () => {
-      const name = window.prompt("Group name");
-      if (!name || !name.trim()) return;
-      const memberInput = window.prompt("Member UUIDs, comma-separated (use the contact list above)");
-      const members = (memberInput || "").split(",").map((s) => s.trim()).filter(Boolean);
-      if (!members.length) return;
-      try {
-        const data = await (await api("/api/group", { method: "POST", body: JSON.stringify({ action: "create", name: name.trim(), members }) })).json();
-        if (data.chat_id) selectChat(data.chat_id);
-      } catch (err) {
-        setResult("new-chat-result", "Error: " + err.message, false);
-      }
-    });
-  }
-  search.addEventListener("input", renderList);
-  if (lookupBtn) {
-    lookupBtn.addEventListener("click", async () => {
-      const number = search.value.trim();
-      if (!/^\+[1-9]\d{7,14}$/.test(number)) {
-        setResult("new-chat-result", "Enter a valid E.164 number", false);
-        return;
-      }
-      try {
-        const st = await (await api("/api/user-status?number=" + encodeURIComponent(number))).json();
-        if (st.isRegistered && st.uuid) {
-          selectChat(st.uuid);
-        } else {
-          setResult("new-chat-result", number + " is not on Signal", false);
-        }
-      } catch (err) {
-        setResult("new-chat-result", "Error: " + err.message, false);
-      }
-    });
-  }
+  if (people.length) rows.push(heading("Contacts"), ...people.map(person));
+  if (inGroups.length) rows.push(heading("Groups"), ...inGroups.map(person));
+  if (!rows.length) rows.push(heading("Nobody found"));
+  list.replaceChildren(...rows);
+}
+
+export function bindNewChat(open) {
+  openChat = open;
+  el("new-chat-panel").append(h("header", { class: "pane-header" }, iconButton("back", "Back", () => showNewChat(false)), h("h1", null, "New chat")), search, list);
+  el("new-chat-btn").append(icon("compose"));
+  el("new-chat-btn").addEventListener("click", () => showNewChat(true));
 }

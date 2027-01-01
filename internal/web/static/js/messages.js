@@ -1,460 +1,508 @@
-import { state } from "./state.js";
-import { api, el, postJSON } from "./api.js";
-import { makeAvatar } from "./chatlist.js";
-import { loadConversations } from "./chatlist.js";
-import { setReplyQuote } from "./composer.js";
+import { state, personName, isSelf, conversation } from "./state.js";
+import { api, attempt, merged, chatQuery } from "./api.js";
+import { el, h, icon, iconButton, reconcile, toast, popup, dialog, avatar, avatarKey, colour } from "./dom.js";
+import { pieces, plainText, clock, fullTime, dayName } from "./text.js";
+import { startReply, startEdit } from "./composer.js";
 
-const URL_RE = /(https?:\/\/[^\s]+)/g;
+const PAGE = 100;
+const DAY = 24 * 60 * 60 * 1000;
 
-function appendTextWithLinks(parent, text) {
-  let last = 0;
-  URL_RE.lastIndex = 0;
-  for (const match of text.matchAll(URL_RE)) {
-    if (match.index > last) parent.appendChild(document.createTextNode(text.slice(last, match.index)));
-    const a = document.createElement("a");
-    a.href = match[0];
-    a.textContent = match[0];
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    parent.appendChild(a);
-    last = match.index + match[0].length;
-  }
-  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+let messages = []; // of the open chat, oldest first
+let allLoaded = false; // there is nothing older
+let firstUnread = null; // id of the message below the "unread" line
+let unreadCount = 0;
+
+const scroller = () => el("messages-scroll");
+const nodeOf = (id) => el("messages-list").querySelector('[data-id="' + CSS.escape(id) + '"]');
+const mentionName = (m) => {
+  const name = personName(m.uuid || m.number || "");
+  return name === "Unknown" && m.name ? m.name : name;
+};
+export const textOf = (m) => plainText(m, mentionName);
+
+// summary describes a message in one line, for a quote or reply bar.
+export function summary(m) {
+  if (m.text) return textOf(m);
+  const a = (m.attachments || [])[0];
+  if (!a) return "Message";
+  const kind = (a.contentType || "").split("/")[0];
+  return { image: "Photo", video: "Video", audio: "Audio" }[kind] || a.filename || "File";
 }
 
-// Render text with styles/mentions as DOM nodes (roadmap 4.10):
-// ranges are UTF-16 offsets (JavaScript string indexes), sorted
-// and non-overlapping. Links are detected inside plain segments.
-function appendFormattedText(parent, text, m) {
-  const ranges = [];
-  for (const s of (m.text_styles || [])) {
-    if (s.length > 0) ranges.push({ start: s.start, length: s.length, style: s.style });
-  }
-  for (const mn of (m.mentions || [])) {
-    if (mn.length > 0) ranges.push({ start: mn.start, length: mn.length, mention: mn });
-  }
-  ranges.sort((a, b) => a.start - b.start);
-  let pos = 0;
-  let lastEnd = 0;
-  for (const r of ranges) {
-    if (r.start < lastEnd || r.start > text.length) continue;
-    if (r.start > pos) appendTextWithLinks(parent, text.slice(pos, r.start));
-    const segment = text.slice(r.start, Math.min(r.start + r.length, text.length));
-    if (r.mention) {
-      const span = document.createElement("span");
-      span.className = "mention";
-      span.textContent = "@" + (state.contactNames.get(r.mention.uuid || "") || state.contactNames.get(r.mention.number || "") || r.mention.name || r.mention.number || "");
-      parent.appendChild(span);
-    } else {
-      let node;
-      switch (r.style) {
-        case "bold": node = document.createElement("strong"); break;
-        case "italic": node = document.createElement("em"); break;
-        case "strikethrough": node = document.createElement("s"); break;
-        case "monospace": node = document.createElement("code"); break;
-        case "spoiler": node = document.createElement("span"); node.className = "spoiler"; break;
-        default: appendTextWithLinks(parent, segment); node = null; break;
-      }
-      if (node) {
-        appendTextWithLinks(node, segment);
-        parent.appendChild(node);
-      }
-    }
-    pos = r.start + r.length;
-    lastEnd = pos;
-  }
-  if (pos < text.length) appendTextWithLinks(parent, text.slice(pos));
-}
+// --- loading ---
 
-function dayLabel(ts) {
-  return new Date(ts).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
-}
+const fetchMessages = (chatID, query) => api("/api/messages?" + chatQuery(chatID) + query);
 
-function timeLabel(ts) {
-  return new Date(ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-}
-
-async function loadContactNames() {
-  if (state.contacts.length) return;
+// openMessages shows a chat from the start: at the first unread message,
+// at the message `target` ({id, timestamp}), or at the end.
+export async function openMessages(chatID, target) {
+  const unread = (conversation(chatID) || {}).unread || 0;
+  messages = [];
+  allLoaded = false;
+  firstUnread = null;
+  pinned = true;
+  render();
+  let loaded;
   try {
-    state.contacts = await (await api("/api/contacts")).json();
-    for (const c of state.contacts) {
-      const name = c.nickName || c.name || (c.profile ? (c.profile.givenName + " " + c.profile.familyName).trim() : "") || c.number;
-      if (c.uuid) state.contactNames.set(c.uuid, name);
-      if (c.number) state.contactNames.set(c.number, name);
-    }
-  } catch (e) { /* names fall back to UUID */ }
-}
-
-function authorName(author) {
-  return state.contactNames.get(author) || author;
-}
-
-// Typing indicator (roadmap 4.3): shown only for the selected
-// chat, cleared on STOPPED, on a new message, or after 15s.
-export function showTyping(chatID, author) {
-  if (chatID !== state.selectedChat) return;
-  state.typingChat = chatID;
-  state.typingAuthor = author;
-  if (state.typingTimer) clearTimeout(state.typingTimer);
-  state.typingTimer = setTimeout(hideTyping, 15000);
-  const ind = el("typing-indicator");
-  if (ind) {
-    ind.hidden = false;
-    ind.textContent = (author ? authorName(author) + " is typing" : "Typing") + " …";
-  }
-}
-
-export function hideTyping() {
-  state.typingChat = null;
-  state.typingAuthor = "";
-  if (state.typingTimer) clearTimeout(state.typingTimer);
-  const ind = el("typing-indicator");
-  if (ind) ind.hidden = true;
-}
-
-function renderMessages() {
-  hideTyping();
-  const container = el("messages-list");
-  if (!container) return;
-  container.innerHTML = "";
-  let lastDay = "";
-  let lastAuthor = "";
-  let lastDirection = "";
-  for (const m of state.messages) {
-    const day = dayLabel(m.timestamp);
-    if (day !== lastDay) {
-      const sep = document.createElement("div");
-      sep.className = "date-sep";
-      sep.textContent = day;
-      container.appendChild(sep);
-      lastDay = day;
-      lastAuthor = "";
-    }
-    const outgoing = m.direction === "outgoing";
-    const newGroup = m.author !== lastAuthor || outgoing !== (lastDirection === "outgoing");
-    lastAuthor = m.author;
-    lastDirection = m.direction;
-    if (state.chatType === "group" && !outgoing && newGroup) {
-      const header = document.createElement("div");
-      header.className = "author-row";
-      header.appendChild(makeAvatar(authorName(m.author), m.author));
-      const name = document.createElement("span");
-      name.className = "author-name";
-      name.textContent = authorName(m.author);
-      header.appendChild(name);
-      container.appendChild(header);
-    }
-    const bubble = document.createElement("div");
-    bubble.className = "bubble" + (outgoing ? " outgoing" : " incoming");
-    bubble.dataset.messageId = m.id || "";
-    if (m.deleted) {
-      bubble.classList.add("deleted");
-      bubble.textContent = "This message was deleted";
+    if (target) {
+      // Everything from the target on, and a bit of what came before.
+      // ponytail: all at once, also for a message from years ago.
+      const parts = await Promise.all([
+        fetchMessages(chatID, "&limit=30&before=" + target.timestamp),
+        fetchMessages(chatID, "&from=" + target.timestamp),
+      ]);
+      loaded = parts.flat();
     } else {
-      if (m.quote) {
-        const quote = document.createElement("div");
-        quote.className = "quote";
-        const qAuthor = document.createElement("div");
-        qAuthor.className = "quote-author";
-        qAuthor.textContent = authorName(m.quote.authorUuid || m.quote.author || "");
-        const qText = document.createElement("div");
-        qText.textContent = m.quote.text || "";
-        quote.append(qAuthor, qText);
-        quote.classList.add("quote-clickable");
-        quote.addEventListener("click", () => {
-          const targetId = (m.quote.authorUuid || m.quote.author || "") + ":" + m.quote.id;
-          const node = el("messages-scroll").querySelector('[data-message-id="' + CSS.escape(targetId) + '"]');
-          if (node) {
-            el("messages-scroll").scrollTop = node.offsetTop - 60;
-          }
-        });
-        bubble.appendChild(quote);
-      }
-      const body = document.createElement("div");
-      body.className = "bubble-body";
-      if (m.text) appendFormattedText(body, m.text, m);
-      if (m.attachments && m.attachments.length) {
-        for (let i = 0; i < m.attachments.length; i++) {
-          const att = m.attachments[i];
-          const url = "/api/attachment?message_id=" + encodeURIComponent(m.id || "") + "&index=" + i;
-          const ct = (att.contentType || "").toLowerCase();
-          if (ct.startsWith("image/") && att.id) {
-            const img = document.createElement("img");
-            img.src = url;
-            img.alt = att.filename || "image";
-            img.className = "bubble-image";
-            if (att.width && att.height) {
-              img.style.aspectRatio = att.width + "/" + att.height;
-            }
-            img.addEventListener("click", () => window.open(url, "_blank"));
-            body.appendChild(img);
-          } else if (ct.startsWith("audio/") && att.id) {
-            const audio = document.createElement("audio");
-            audio.controls = true;
-            audio.src = url;
-            body.appendChild(audio);
-          } else if (ct.startsWith("video/") && att.id) {
-            const video = document.createElement("video");
-            video.controls = true;
-            video.src = url;
-            if (att.width && att.height) video.style.aspectRatio = att.width + "/" + att.height;
-            body.appendChild(video);
-          } else {
-            const a = document.createElement("a");
-            a.href = url;
-            a.textContent = att.filename || "[attachment]";
-            a.download = att.filename || "";
-            body.appendChild(a);
-          }
-        }
-      }
-      if (!m.text && !m.attachments?.length && m.view_once) body.textContent = "View-once message";
-      bubble.appendChild(body);
-      if (m.expires_in_seconds) {
-        const timer = document.createElement("span");
-        timer.className = "bubble-timer";
-        timer.textContent = "⏱";
-        timer.setAttribute("aria-label", "Disappearing message");
-        bubble.appendChild(timer);
-      }
-      if (outgoing && m.edit_timestamps && m.edit_timestamps.length) {
-        const edited = document.createElement("span");
-        edited.className = "bubble-edited";
-        edited.textContent = "edited";
-        bubble.appendChild(edited);
-      }
-      if (outgoing && m.status) {
-        const status = document.createElement("span");
-        status.className = "bubble-status";
-        status.textContent = m.status;
-        bubble.appendChild(status);
-        if (m.status === "failed") {
-          const retry = document.createElement("button");
-          retry.type = "button";
-          retry.className = "retry-btn";
-          retry.textContent = "Retry";
-          retry.setAttribute("aria-label", "Retry failed message");
-          retry.addEventListener("click", async () => {
-            try {
-              await postJSON("/api/retry", { chat_id: m.chat_id, timestamp: m.timestamp });
-              await loadMessages({ preserve: true });
-              await loadConversations();
-            } catch (err) { /* status stays failed */ }
-          });
-          bubble.appendChild(retry);
-        }
-      }
+      loaded = await fetchMessages(chatID, "&limit=" + Math.min(500, Math.max(PAGE, unread + 20)));
     }
-    const time = document.createElement("span");
-    time.className = "bubble-time";
-    time.textContent = timeLabel(m.timestamp);
-    bubble.appendChild(time);
-    if (m.reactions && m.reactions.length) {
-      const counts = new Map();
-      for (const r of m.reactions) counts.set(r.emoji, (counts.get(r.emoji) || 0) + 1);
-      const row = document.createElement("div");
-      row.className = "reactions-row";
-      for (const [emoji, n] of counts) {
-        const span = document.createElement("span");
-        span.className = "reaction-count";
-        span.textContent = emoji + " " + n;
-        row.appendChild(span);
-      }
-      bubble.appendChild(row);
-    }
-    if (!m.deleted) {
-      const reply = document.createElement("button");
-      reply.type = "button";
-      reply.className = "bubble-action";
-      reply.textContent = "Reply";
-      reply.setAttribute("aria-label", "Reply to this message");
-      reply.addEventListener("click", () => {
-        setReplyQuote({ author: m.author, id: m.timestamp, text: m.text });
-      });
-      bubble.appendChild(reply);
-      const react = document.createElement("button");
-      react.type = "button";
-      react.className = "bubble-action react-btn";
-      react.textContent = "React";
-      react.setAttribute("aria-label", "React to this message");
-      react.addEventListener("click", () => openReactionPicker(bubble, m));
-      bubble.appendChild(react);
-      if (outgoing && m.author === state.ownUUID) {
-        const within24h = Date.now() - m.timestamp <= 24 * 60 * 60 * 1000;
-        if (within24h) {
-          const editBtn = document.createElement("button");
-          editBtn.type = "button";
-          editBtn.className = "bubble-action edit-btn";
-          editBtn.textContent = "Edit";
-          editBtn.setAttribute("aria-label", "Edit this message");
-          editBtn.addEventListener("click", async () => {
-            const text = window.prompt("Edit message", m.text || "");
-            if (text === null || !text.trim()) return;
-            try {
-              await postJSON("/api/edit", { chat_id: m.chat_id, timestamp: m.timestamp, text: text.trim() });
-              await loadMessages({ preserve: true });
-              await loadConversations();
-            } catch (err) { /* edit failed */ }
-          });
-          bubble.appendChild(editBtn);
-        }
-        const deleteBtn = document.createElement("button");
-        deleteBtn.type = "button";
-        deleteBtn.className = "bubble-action delete-btn";
-        deleteBtn.textContent = "Delete";
-        deleteBtn.setAttribute("aria-label", "Delete this message");
-        deleteBtn.addEventListener("click", async () => {
-          const scope = within24h && window.confirm("Delete for everyone? (Cancel deletes only for you)") ? "everyone" : "me";
-          try {
-            await postJSON("/api/delete", { chat_id: m.chat_id, timestamp: m.timestamp, scope });
-            await loadMessages({ preserve: true });
-            await loadConversations();
-          } catch (err) { /* delete failed */ }
-        });
-        bubble.appendChild(deleteBtn);
-      }
-    }
-    container.appendChild(bubble);
+  } catch (e) {
+    if (state.chat === chatID) toast("Could not load the messages: " + e.message);
+    return;
   }
+  if (state.chat !== chatID) return; // another chat was opened meanwhile
+  messages = loaded;
+  if (unread) {
+    const waiting = loaded.filter((m) => m.direction === "incoming" && m.kind !== "info" && !m.deleted).slice(-unread);
+    if (waiting.length) firstUnread = waiting[0].id;
+    unreadCount = unread;
+  }
+  render();
+  const line = el("messages-list").querySelector(".unread-line");
+  if (target) highlight(target);
+  else if (line) line.scrollIntoView({ block: "center" });
+  onScroll();
 }
 
-async function sendReaction(m, emoji, remove) {
+// refreshMessages loads what is on screen again, and what is new.
+export const refreshMessages = merged(async () => {
+  const chatID = state.chat;
+  if (!chatID) return;
+  const from = messages.length ? messages[0].timestamp : 0;
+  let loaded;
   try {
-    await postJSON("/api/react", { chat_id: m.chat_id, author: m.author, timestamp: m.timestamp, emoji, remove });
-    await loadMessages({ preserve: true });
-    await loadConversations();
-  } catch (err) { /* reaction stays as before */ }
+    loaded = await fetchMessages(chatID, from ? "&from=" + from : "&limit=" + PAGE);
+  } catch (e) {
+    return; // the next event or connection tries again
+  }
+  if (state.chat !== chatID) return;
+  // loadOlder may have added some on top in the meantime.
+  messages = messages.filter((m) => m.timestamp < from).concat(loaded);
+  render();
+});
+
+let loadingOlder = false;
+
+async function loadOlder() {
+  const chatID = state.chat;
+  if (!chatID || loadingOlder || allLoaded || !messages.length) return;
+  loadingOlder = true;
+  try {
+    const older = await fetchMessages(chatID, "&limit=" + PAGE + "&before=" + messages[0].timestamp);
+    if (state.chat !== chatID) return;
+    allLoaded = !older.length;
+    messages = older.concat(messages);
+    render();
+  } catch (e) {
+    /* scrolling again tries again */
+  } finally {
+    loadingOlder = false;
+  }
 }
 
-function openReactionPicker(bubble, m) {
-  const old = bubble.querySelector(".reaction-picker");
-  if (old) { old.remove(); return; }
-  const picker = document.createElement("div");
-  picker.className = "reaction-picker";
-  const own = (m.reactions || []).find((r) => r.author === state.ownUUID);
-  for (const emoji of ["👍", "❤️", "😂", "😮", "😢", "👎"]) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = emoji;
-    b.setAttribute("aria-label", "React with " + emoji);
-    b.addEventListener("click", () => sendReaction(m, emoji, false));
-    picker.appendChild(b);
+// --- scrolling ---
+
+export const atEnd = () => scroller().scrollHeight - scroller().scrollTop - scroller().clientHeight < 40;
+let pinned = true; // stay at the end when something is added
+
+export function scrollToEnd() {
+  pinned = true;
+  scroller().scrollTop = scroller().scrollHeight;
+}
+
+let whenAtEnd = () => {};
+
+function onScroll() {
+  pinned = atEnd();
+  el("jump-newest").hidden = pinned;
+  if (pinned) whenAtEnd();
+  if (scroller().scrollTop < 300) loadOlder();
+}
+
+function highlight({ id, timestamp }) {
+  const message = messages.find((m) => m.id === id || m.timestamp === timestamp || (m.edit_timestamps || []).includes(timestamp));
+  const node = message && nodeOf(message.id);
+  if (!node) return false;
+  pinned = false;
+  node.scrollIntoView({ block: "center" });
+  node.classList.remove("found");
+  void node.offsetWidth; // restarts the animation
+  node.classList.add("found");
+  return true;
+}
+
+// showMessage scrolls to a message of the open chat, loading more of the
+// chat when needed.
+export async function showMessage(target) {
+  if (highlight(target)) return;
+  const chatID = state.chat;
+  await openMessages(chatID, target);
+  if (state.chat === chatID && !highlight(target)) {
+    toast("That message is not here any more.");
+    scrollToEnd();
   }
-  if (own) {
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.textContent = "Remove my reaction";
-    removeBtn.setAttribute("aria-label", "Remove my reaction");
-    removeBtn.addEventListener("click", () => sendReaction(m, "", true));
-    picker.appendChild(removeBtn);
-  }
-  const input = document.createElement("input");
-  input.type = "text";
-  input.placeholder = "Custom emoji…";
-  input.setAttribute("aria-label", "Custom emoji");
-  const send = document.createElement("button");
-  send.type = "button";
-  send.textContent = "Send";
-  send.setAttribute("aria-label", "Send custom reaction");
-  send.addEventListener("click", () => {
-    if (input.value.trim()) sendReaction(m, input.value.trim(), false);
+}
+
+// bindMessages sets up scrolling; callback runs whenever the end of the
+// chat is on screen.
+export function bindMessages(callback) {
+  whenAtEnd = callback;
+  scroller().addEventListener("scroll", onScroll);
+  el("jump-newest").addEventListener("click", scrollToEnd);
+  // Pictures that finish loading, and the window changing its size.
+  const watch = new ResizeObserver(() => {
+    if (pinned) scrollToEnd();
   });
-  picker.append(input, send);
-  bubble.appendChild(picker);
+  watch.observe(el("messages-list"));
+  watch.observe(scroller());
 }
 
-function scrollContainer() { return el("messages-scroll"); }
+// --- drawing ---
 
-function isAtBottom() {
-  const c = scrollContainer();
-  if (!c) return true;
-  return c.scrollHeight - c.scrollTop - c.clientHeight <= 40;
+// render draws the messages and keeps the first visible one in place.
+export function render() {
+  const list = el("messages-list");
+  const top = scroller().getBoundingClientRect().top;
+  const stay = pinned ? null : [...list.querySelectorAll(".msg")].find((n) => n.getBoundingClientRect().bottom > top);
+  const before = stay && stay.getBoundingClientRect().top;
+  reconcile(list, listItems());
+  if (pinned) scrollToEnd();
+  else if (stay && stay.isConnected) scroller().scrollTop += stay.getBoundingClientRect().top - before;
+  renderTyping();
 }
 
-export function scrollToBottom() {
-  const c = scrollContainer();
-  if (c) { c.scrollTop = c.scrollHeight; state.atBottom = true; }
-  const jump = el("jump-newest");
-  if (jump) jump.hidden = true;
+function listItems() {
+  const items = [];
+  const isGroup = Boolean(state.chat) && state.chat.startsWith("group:");
+  messages.forEach((m, i) => {
+    const day = dayName(m.timestamp);
+    const before = messages[i - 1];
+    const after = messages[i + 1];
+    if (!before || dayName(before.timestamp) !== day) {
+      const key = "day " + new Date(m.timestamp).toDateString();
+      items.push({ key, sig: day, make: () => h("div", { class: "day" }, h("span", null, day)) });
+    }
+    if (m.id === firstUnread) {
+      const text = unreadCount + (unreadCount === 1 ? " unread message" : " unread messages");
+      items.push({ key: "unread", sig: text, make: () => h("div", { class: "unread-line" }, h("span", null, text)) });
+    }
+    if (m.kind) {
+      const text = m.text;
+      items.push({ key: m.id, sig: "line " + text, make: () => lineFor(m) });
+      return;
+    }
+    // Messages of one person within a few minutes belong together.
+    const together = (a, b) => a && b && !a.kind && !b.kind && a.author === b.author
+      && Math.abs(a.timestamp - b.timestamp) < 5 * 60 * 1000 && dayName(a.timestamp) === dayName(b.timestamp);
+    const first = !together(before, m) || m.id === firstUnread;
+    const last = !together(m, after) || (after && after.id === firstUnread);
+    items.push({
+      key: m.id,
+      sig: "message",
+      make: () => h("div", { class: "msg", "data-id": m.id }),
+      update: (node) => updateMessage(node, m, { first, last, isGroup }),
+    });
+  });
+  return items;
 }
 
-export function scrollToFirstUnread(lastRead) {
-  const c = scrollContainer();
-  if (!c || !lastRead) return false;
-  const first = state.messages.find((m) => m.direction === "incoming" && m.timestamp > lastRead);
-  if (!first) return false;
-  const node = c.querySelector('[data-message-id="' + CSS.escape(first.id || "") + '"]');
-  if (node) {
-    c.scrollTop = node.offsetTop - 60;
-    state.atBottom = false;
-    const jump = el("jump-newest");
-    if (jump) jump.hidden = false;
-    return true;
+// lineFor draws what is not a message but happened in the chat.
+function lineFor(m) {
+  return h("div", { class: "msg line", "data-id": m.id },
+    h("span", null, icon(m.kind === "call" ? "call" : "timer"), m.text, h("time", { title: fullTime(m.timestamp) }, clock(m.timestamp))),
+    h("div", { class: "tools" }, iconButton("trash", "Delete", () => deleteMessage(m))));
+}
+
+function updateMessage(node, m, { first, last, isGroup }) {
+  const out = m.direction === "outgoing";
+  const found = node.classList.contains("found") ? " found" : "";
+  node.className = "msg" + (out ? " out" : " in") + (first ? " first" : "") + (last ? " last" : "") + found;
+  const name = personName(m.author);
+  const parts = [];
+  if (isGroup && !out) {
+    parts.push({
+      key: "avatar",
+      sig: last ? avatarKey(m.author, name) : "",
+      make: () => (last ? avatar(m.author, name) : h("span", { class: "avatar-space" })),
+    });
   }
-  return false;
+  parts.push({ key: "stack", sig: "", make: () => h("div", { class: "stack" }), update: (stack) => updateStack(stack, m, isGroup && !out && first) });
+  const canChange = out && !m.deleted && !["sending", "failed"].includes(m.status) && Date.now() - m.timestamp < DAY;
+  parts.push({ key: "tools", sig: [m.deleted, m.status === "failed" || m.status === "sending", canChange, Boolean(m.text)].join(), make: () => toolsFor(m, canChange) });
+  reconcile(node, parts);
+  node.message = m; // what the buttons act on
 }
 
-async function fetchChatState(chatID) {
-  try { return await (await api("/api/chat-state?chat_id=" + encodeURIComponent(chatID))).json(); }
-  catch (e) { return {}; }
-}
-
-export async function loadMessages(opts) {
-  opts = opts || {};
-  if (!state.selectedChat) return;
-  const wasAtBottom = isAtBottom();
-  await loadContactNames();
-  let url = "/api/messages?chat_id=" + encodeURIComponent(state.selectedChat) + "&limit=100";
-  if (opts.target) url += "&before=" + (opts.target + 1);
-  let msgs = [];
-  try { msgs = await (await api(url)).json(); } catch (e) { return; }
-  state.messages = msgs;
-  renderMessages();
-  if (opts.target) {
-    const node = el("messages-scroll").querySelector('[data-message-id="' + CSS.escape(state.ownUUID + ":" + opts.target) + '"]')
-      || el("messages-scroll").querySelector('[data-message-id$=":' + opts.target + '"]');
-    if (node) el("messages-scroll").scrollTop = node.offsetTop - 60;
+// updateStack draws the bubble and the reactions under it.
+function updateStack(stack, m, withAuthor) {
+  const reactions = m.deleted ? [] : m.reactions || [];
+  const items = [{
+    key: "bubble",
+    sig: "",
+    make: () => h("div", { class: "bubble" }),
+    update: (bubble) => {
+      bubble.className = "bubble" + (m.deleted ? " deleted" : "");
+      reconcile(bubble, bubbleParts(m, withAuthor));
+    },
+  }];
+  if (reactions.length) {
+    items.push({ key: "reactions", sig: JSON.stringify(reactions.map((r) => [r.emoji, personName(r.author)])), make: () => reactionsFor(m, reactions) });
   }
-  if (opts.initial) {
-    const cs = await fetchChatState(state.selectedChat);
-    if (!scrollToFirstUnread(cs.last_read)) scrollToBottom();
-  } else if (opts.preserve && !wasAtBottom) {
-    state.atBottom = false;
-    const jump = el("jump-newest");
-    if (jump) jump.hidden = false;
+  reconcile(stack, items);
+}
+
+function bubbleParts(m, withAuthor) {
+  const parts = [];
+  if (withAuthor) {
+    const name = personName(m.author);
+    parts.push({ key: "author", sig: name, make: () => {
+      const node = h("div", { class: "author" }, name);
+      node.style.color = colour(m.author);
+      return node;
+    } });
+  }
+  if (m.deleted) {
+    parts.push({ key: "text", sig: "deleted", make: () => h("div", { class: "text" }, m.direction === "outgoing" ? "You deleted this message" : "This message was deleted") });
   } else {
-    scrollToBottom();
+    if (m.quote) {
+      const author = m.quote.authorUuid || m.quote.authorNumber || m.quote.author || "";
+      const name = personName(author);
+      const text = summary(m.quote);
+      parts.push({ key: "quote", sig: name + "|" + text, make: () => h("button", {
+        class: "quote",
+        title: "Show the original message",
+        onclick: () => showMessage({ id: author + ":" + m.quote.id, timestamp: m.quote.id }),
+      }, h("span", { class: "quote-author" }, name), h("span", { class: "quote-text" }, text)) });
+    }
+    (m.attachments || []).forEach((a, i) => {
+      parts.push({ key: "attachment" + i, sig: JSON.stringify([a.id, a.contentType, a.filename]), make: () => attachmentFor(m, a, i) });
+    });
+    if (m.text) {
+      const names = (m.mentions || []).map(mentionName);
+      parts.push({ key: "text", sig: JSON.stringify([m.text, m.text_styles, m.mentions, names]), make: () => h("div", { class: "text", dir: "auto" }, textNodes(m)) });
+    }
   }
+  const edited = !m.deleted && (m.edit_timestamps || []).length > 0;
+  parts.push({ key: "meta", sig: [edited, m.expires_in_seconds > 0, m.status, clock(m.timestamp)].join(), make: () => h("div", { class: "meta" },
+    edited && h("span", null, "edited"),
+    m.expires_in_seconds > 0 && icon("timer", "Disappearing message"),
+    h("time", { title: fullTime(m.timestamp) }, clock(m.timestamp)),
+    m.direction === "outgoing" && !m.deleted && statusFor(m)) });
+  if (m.status === "failed" && !m.deleted) {
+    parts.push({ key: "retry", sig: "", make: () => h("button", {
+      class: "btn retry",
+      onclick: (e) => {
+        e.target.disabled = true;
+        attempt("Not sent", "/api/retry", { message_id: m.id }).finally(() => { e.target.disabled = false; });
+      },
+    }, "Retry") });
+  }
+  return parts;
 }
 
-export async function loadOlder() {
-  if (!state.selectedChat || state.loadingOlder || !state.messages.length) return;
-  state.loadingOlder = true;
-  const c = scrollContainer();
-  const before = state.messages[0].timestamp;
-  const oldHeight = c ? c.scrollHeight : 0;
-  const oldTop = c ? c.scrollTop : 0;
-  let older = [];
-  try {
-    older = await (await api("/api/messages?chat_id=" + encodeURIComponent(state.selectedChat) + "&limit=100&before=" + before)).json();
-  } catch (e) { state.loadingOlder = false; return; }
-  state.loadingOlder = false;
-  if (!older.length) return;
-  state.messages = older.concat(state.messages);
-  renderMessages();
-  if (c) c.scrollTop = oldTop + (c.scrollHeight - oldHeight);
+function statusFor(m) {
+  switch (m.status) {
+    case "sending": return icon("sending", "Sending");
+    case "sent": return icon("sent", "Sent");
+    case "delivered": return icon("delivered", "Delivered");
+    case "read": {
+      const ticks = icon("delivered", "Read");
+      ticks.classList.add("read");
+      return ticks;
+    }
+    case "failed": return h("span", { class: "failed" }, icon("failed"), "Not sent");
+  }
+  return null;
 }
 
-export function bindMessagesScroll() {
-  const c = scrollContainer();
-  if (!c) return;
-  c.addEventListener("scroll", () => {
-    state.atBottom = isAtBottom();
-    const jump = el("jump-newest");
-    if (jump) jump.hidden = state.atBottom;
-    if (c.scrollTop < 200) loadOlder();
-  });
-  const jump = el("jump-newest");
-  if (jump) jump.addEventListener("click", scrollToBottom);
+// --- content ---
+
+const STYLES = { BOLD: "strong", ITALIC: "em", STRIKETHROUGH: "s", MONOSPACE: "code" };
+
+function textNodes(m) {
+  const out = [];
+  let hidden = null; // the spoiler being filled
+  for (const piece of pieces(m.text, m.text_styles, m.mentions, mentionName)) {
+    let node = document.createTextNode(piece.text);
+    for (const [style, tag] of Object.entries(STYLES)) {
+      if (piece.styles.has(style)) node = h(tag, null, node);
+    }
+    if (piece.styles.has("MENTION")) node = h("span", { class: "mention" }, node);
+    if (piece.link) node = h("a", { href: piece.link, target: "_blank", rel: "noopener noreferrer" }, node);
+    if (piece.spoiler === undefined) {
+      hidden = null;
+      out.push(node);
+      continue;
+    }
+    if (!hidden || hidden.number !== piece.spoiler) {
+      hidden = { number: piece.spoiler, node: spoiler() };
+      out.push(hidden.node);
+    }
+    hidden.node.append(node);
+  }
+  return out;
+}
+
+function spoiler() {
+  const node = h("span", { class: "spoiler", role: "button", tabindex: "0", "aria-label": "Spoiler, press to show" });
+  const reveal = (e) => {
+    if (!node.hasAttribute("role") || (e.type === "keydown" && e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault(); // also keeps a link inside from opening yet
+    node.classList.add("shown");
+    for (const name of ["role", "tabindex", "aria-label"]) node.removeAttribute(name);
+  };
+  node.addEventListener("click", reveal);
+  node.addEventListener("keydown", reveal);
+  return node;
+}
+
+const PICTURES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+function attachmentFor(m, a, index) {
+  const url = "/api/attachment?message_id=" + encodeURIComponent(m.id) + "&index=" + index;
+  const type = (a.contentType || "").toLowerCase().split(";")[0];
+  const name = a.filename || (a.isVoiceNote ? "Voice message" : "Attachment");
+  const download = () => h("a", { class: "file", href: url, download: a.filename || "attachment" }, icon("file"),
+    h("span", null, name, a.size > 0 && h("small", null, sizeText(a.size))));
+  const box = h("div", { class: "attachment" });
+  // What the browser cannot show becomes a download.
+  const show = (node, media) => {
+    media.addEventListener("error", () => box.replaceChildren(download()));
+    box.append(node);
+    return box;
+  };
+  if (PICTURES.includes(type)) {
+    const img = h("img", { src: url, alt: a.caption || name });
+    if (a.width > 0 && a.height > 0) {
+      // Takes its place before it is loaded.
+      const scale = Math.min(1, 320 / a.width, 320 / a.height);
+      img.width = Math.round(a.width * scale);
+      img.height = Math.round(a.height * scale);
+    }
+    return show(h("a", { href: url, target: "_blank", rel: "noopener" }, img), img);
+  }
+  if (type.startsWith("audio/") || type.startsWith("video/")) {
+    const player = h(type.split("/")[0], { controls: true, preload: "metadata", src: url, "aria-label": name });
+    return show(player, player);
+  }
+  box.append(download());
+  return box;
+}
+
+function sizeText(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+  return (bytes / 1024 / 1024).toFixed(1) + " MB";
+}
+
+// --- actions ---
+
+function toolsFor(m, canChange) {
+  const current = (e) => e.target.closest(".msg").message;
+  const sent = !["sending", "failed"].includes(m.status);
+  return h("div", { class: "tools" },
+    !m.deleted && sent && iconButton("react", "React", (e) => pickReaction(e.currentTarget, current(e))),
+    !m.deleted && sent && iconButton("reply", "Reply", (e) => startReply(current(e))),
+    canChange && m.text && iconButton("edit", "Edit", (e) => startEdit(current(e))),
+    m.status !== "sending" && iconButton("trash", "Delete", (e) => deleteMessage(current(e))));
+}
+
+async function deleteMessage(m) {
+  const everyone = m.direction === "outgoing" && !m.kind && !m.deleted && !["sending", "failed"].includes(m.status) && Date.now() - m.timestamp < DAY;
+  const scope = await dialog("Delete message?", h("p", null, everyone
+    ? "“Delete for me” removes it only here, not on your phone."
+    : "It is removed only here, not on your phone or for others."), [
+    everyone && ["Delete for everyone", "everyone", "danger"],
+    ["Delete for me", "me", "danger"],
+  ].filter(Boolean));
+  if (scope) await attempt("Could not delete the message", "/api/delete", { message_id: m.id, scope });
+}
+
+const react = (m, emoji) => attempt("Could not send the reaction", "/api/react", { message_id: m.id, emoji });
+const ownReaction = (m) => ((m.reactions || []).find((r) => isSelf(r.author)) || {}).emoji;
+
+function reactionsFor(m, reactions) {
+  const who = new Map(); // emoji -> names
+  for (const r of reactions) who.set(r.emoji, (who.get(r.emoji) || []).concat(personName(r.author)));
+  return h("div", { class: "reactions" }, [...who].map(([emoji, names]) => {
+    const own = reactions.some((r) => r.emoji === emoji && isSelf(r.author));
+    return h("button", {
+      class: "reaction",
+      title: names.join(", "),
+      "aria-pressed": String(own),
+      "aria-label": emoji + " from " + names.join(", ") + (own ? ", press to remove yours" : ", press to add"),
+      onclick: () => react(m, own ? "" : emoji),
+    }, emoji, names.length > 1 && h("span", null, String(names.length)));
+  }));
+}
+
+// firstEmoji returns the emoji a text starts with, or "".
+function firstEmoji(text) {
+  const Segmenter = Intl.Segmenter;
+  const first = Segmenter ? [...new Segmenter().segment(text.trim())].map((s) => s.segment)[0] || "" : text.trim();
+  return /\p{Extended_Pictographic}|\p{Regional_Indicator}|[0-9#*]\uFE0F?\u20E3/u.test(first) ? first : "";
+}
+
+function pickReaction(anchor, m) {
+  const own = ownReaction(m);
+  const choose = (emoji) => {
+    box.hidePopover();
+    react(m, emoji);
+  };
+  const input = h("input", { type: "text", placeholder: "Other emoji", "aria-label": "Other emoji", size: "10" });
+  const box = popup(anchor, h("form", {
+    class: "emoji-picker",
+    onsubmit: (e) => {
+      e.preventDefault();
+      const emoji = firstEmoji(input.value);
+      if (emoji) choose(emoji);
+      else toast("That is not an emoji.");
+    },
+  }, ["👍", "❤️", "😂", "😮", "😢", "👎"].map((emoji) => h("button", {
+    class: "emoji",
+    "aria-pressed": String(emoji === own),
+    "aria-label": (emoji === own ? "Remove " : "React with ") + emoji,
+    onclick: () => choose(emoji === own ? "" : emoji),
+  }, emoji)), input), "React");
+}
+
+// --- typing ---
+
+const typing = new Map(); // chat id -> Map(author -> {since, timer})
+
+export function setTyping(chatID, author, active) {
+  const authors = typing.get(chatID) || new Map();
+  typing.set(chatID, authors);
+  if (authors.has(author)) clearTimeout(authors.get(author).timer);
+  authors.delete(author);
+  if (active) {
+    authors.set(author, { since: Date.now(), timer: setTimeout(() => setTyping(chatID, author, false), 15000) });
+  }
+  if (chatID === state.chat) renderTyping();
+}
+
+function renderTyping() {
+  const authors = typing.get(state.chat) || new Map();
+  // Whoever has just written is not typing any more.
+  const last = messages[messages.length - 1];
+  const names = [...authors].filter(([author, t]) => !last || last.author !== author || last.timestamp < t.since)
+    .map(([author]) => personName(author));
+  const box = el("typing");
+  const shown = !box.hidden;
+  box.hidden = !names.length;
+  if (pinned && shown === box.hidden) scrollToEnd();
+  const text = names.length > 1 ? names.join(", ") + " are typing" : names[0] + " is typing";
+  if (names.length && box.dataset.text !== text) {
+    box.dataset.text = text;
+    box.replaceChildren(text, h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")));
+  }
 }

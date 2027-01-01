@@ -1,141 +1,132 @@
 import { state } from "./state.js";
-import { api, el } from "./api.js";
+import { api, merged } from "./api.js";
+import { el, h, icon, reconcile, avatar, avatarKey } from "./dom.js";
+import { listTime } from "./text.js";
 
-// Deterministic avatar colour from a chat id.
-export function avatarColor(chatID) {
-  let hash = 0;
-  for (let i = 0; i < chatID.length; i++) hash = (hash * 31 + chatID.charCodeAt(i)) >>> 0;
-  return "hsl(" + (hash % 360) + " 45% 45%)";
-}
+let open = () => {}; // opens a chat: (chatID, target)
+let query = ""; // what is in the search box
+let found = { query: "", messages: [] }; // messages for a query
+let showArchived = false;
 
-export function initials(name, chatID) {
-  const label = name || chatID;
-  const parts = label.split(/[^A-Za-z0-9]+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return "?";
-}
-
-// Short time: "5m", "Tue", "3 Jan" (roadmap 3.4).
-export function shortTime(ts) {
-  const d = new Date(ts);
-  const now = Date.now();
-  const diffMin = Math.floor((now - ts) / 60000);
-  if (diffMin < 60) return diffMin + "m";
-  if (diffMin < 1440) return d.toLocaleDateString(undefined, { weekday: "short" });
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
-
-export function makeAvatar(name, chatID) {
-  const div = document.createElement("div");
-  div.className = "avatar";
-  div.style.background = avatarColor(chatID);
-  div.textContent = initials(name, chatID);
-  return div;
-}
-
-export async function loadConversations() {
-  let convs = [];
-  try { convs = await (await api("/api/conversations")).json(); } catch (e) { return; }
-  state.conversations = convs;
-  // Unread total in the page title (roadmap 4.12).
-  const total = convs.reduce((sum, c) => sum + (c.unread || 0), 0);
-  document.title = total > 0 ? total + " unread — Signal" : "Signal — Local Web";
-  for (const c of convs) if (c.type === "self") state.ownUUID = c.chat_id;
+export const loadConversations = merged(async () => {
+  try {
+    state.conversations = await api("/api/conversations");
+  } catch (e) {
+    return; // the next event or connection tries again
+  }
+  const unread = state.conversations.reduce((sum, c) => sum + (c.muted ? 0 : c.unread || 0), 0);
+  document.title = (unread ? "(" + unread + ") " : "") + "Signal — Local Web";
   renderConversations();
-}
+});
+
+const heading = (text) => ({ key: "heading " + text, sig: "", make: () => h("li", { class: "heading" }, text) });
 
 export function renderConversations() {
-  const list = el("conversations");
-  if (!list) return;
-  const scrollTop = list.parentElement ? list.parentElement.scrollTop : 0;
-  list.innerHTML = "";
-  const q = state.filterText.toLowerCase();
-  let archivedHeadingAdded = false;
-  for (const c of state.conversations) {
-    const hay = ((c.name || "") + " " + c.chat_id + " " + (c.last_text || "")).toLowerCase();
-    if (q && !hay.includes(q)) continue;
-    if (c.archived && !archivedHeadingAdded) {
-      const heading = document.createElement("li");
-      heading.className = "archived-heading";
-      heading.textContent = "Archived";
-      list.appendChild(heading);
-      archivedHeadingAdded = true;
+  const q = query.toLowerCase();
+  const items = [];
+  const row = (c) => items.push({ key: c.chat_id, sig: rowKey(c), make: () => h("li", null, chatRow(c)) });
+  if (q) {
+    const chats = state.conversations.filter((c) => c.name.toLowerCase().includes(q));
+    if (chats.length) items.push(heading("Chats"));
+    chats.forEach(row);
+    const messages = found.query === query ? found.messages : [];
+    if (messages.length) items.push(heading("Messages"));
+    for (const m of messages) {
+      items.push({ key: "found " + m.message_id, sig: query + "|" + m.chat_name + "|" + m.text + listTime(m.timestamp), make: () => h("li", null, resultRow(m)) });
     }
-    const li = document.createElement("li");
-    li.className = "chat-row" + (c.chat_id === state.selectedChat ? " selected" : "");
-    li.dataset.chatId = c.chat_id;
-    li.setAttribute("role", "button");
-    li.tabIndex = 0;
-    li.appendChild(makeAvatar(c.name, c.chat_id));
-    const body = document.createElement("div");
-    body.className = "chat-row-body";
-    const name = document.createElement("div");
-    name.className = "chat-name";
-    name.textContent = c.name || c.chat_id;
-    const preview = document.createElement("div");
-    preview.className = "chat-preview";
-    preview.textContent = c.last_text || "";
-    body.append(name, preview);
-    const right = document.createElement("div");
-    right.className = "chat-row-right";
-    const time = document.createElement("div");
-    time.className = "chat-time";
-    time.textContent = c.last_at ? shortTime(c.last_at) : "";
-    right.appendChild(time);
-    if (c.unread > 0) {
-      const badge = document.createElement("div");
-      badge.className = "unread-badge";
-      badge.textContent = String(c.unread);
-      right.appendChild(badge);
+    if (!chats.length && !messages.length && found.query === query) items.push(heading("Nothing found"));
+  } else {
+    const archived = state.conversations.filter((c) => c.archived);
+    state.conversations.filter((c) => !c.archived).forEach(row);
+    if (!state.conversations.length) items.push(heading("No chats yet"));
+    if (archived.length) {
+      const unread = archived.some((c) => c.unread);
+      items.push({
+        key: "archived",
+        sig: [archived.length, showArchived, unread].join(),
+        make: () => h("li", null, h("button", {
+          class: "archived-toggle",
+          "aria-expanded": String(showArchived),
+          onclick: () => {
+            showArchived = !showArchived;
+            renderConversations();
+          },
+        }, icon("down"), "Archived (" + archived.length + ")", unread && h("span", { class: "dot", role: "img", "aria-label": "unread messages" }))),
+      });
+      if (showArchived) archived.forEach(row);
     }
-    li.append(body, right);
-    li.addEventListener("click", () => {
-      if (selectChatFn) selectChatFn(c.chat_id);
-    });
-    li.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && selectChatFn) selectChatFn(c.chat_id);
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const rows = Array.from(list.querySelectorAll(".chat-row"));
-        const idx = rows.indexOf(li);
-        const next = rows[idx + (e.key === "ArrowDown" ? 1 : -1)];
-        if (next) next.focus();
-      }
-    });
-    list.appendChild(li);
   }
-  if (list.parentElement) list.parentElement.scrollTop = scrollTop;
-  loadAvatars(list);
+  reconcile(el("conversations"), items);
 }
 
-// Replace initials with a real avatar when the daemon has one
-// (roadmap 5.1); failures keep the initials fallback.
-async function loadAvatars(list) {
-  for (const li of list.querySelectorAll(".chat-row")) {
-    const chatID = li.dataset.chatId;
-    const avatarEl = li.querySelector(".avatar");
-    if (!chatID || !avatarEl) continue;
-    try {
-      const res = await api("/api/avatar?chat_id=" + encodeURIComponent(chatID));
-      if (!res.ok) continue;
-      const blob = await res.blob();
-      const img = document.createElement("img");
-      img.src = URL.createObjectURL(blob);
-      img.alt = "";
-      img.className = "avatar avatar-img";
-      avatarEl.replaceWith(img);
-    } catch (e) { /* initials fallback */ }
-  }
+const rowKey = (c) => JSON.stringify([
+  avatarKey(c.chat_id, c.name), c.last_text, listTime(c.last_at), c.unread, c.muted, c.pinned, c.blocked, c.chat_id === state.chat,
+]);
+
+function chatRow(c) {
+  return h("button", { class: "chat-row", "data-chat": c.chat_id, "aria-current": c.chat_id === state.chat ? "true" : undefined, onclick: () => open(c.chat_id) },
+    avatar(c.chat_id, c.name),
+    h("span", { class: "row-body" },
+      h("span", { class: "row-line" },
+        h("span", { class: "row-name" }, c.name),
+        c.muted && icon("muted", "Muted"),
+        c.pinned && icon("pinned", "Pinned"),
+        h("time", null, listTime(c.last_at))),
+      h("span", { class: "row-line" },
+        h("span", { class: "row-preview" }, c.blocked ? "Blocked" : c.last_text),
+        c.unread > 0 && h("span", { class: "badge", "aria-label": c.unread + " unread" }, String(c.unread)))));
 }
 
-let selectChatFn = null;
-export function bindChatList(fn) { selectChatFn = fn; }
+function resultRow(m) {
+  // Start shortly before the match, so that it is in view.
+  const at = m.text.toLowerCase().indexOf(query.toLowerCase());
+  const text = at > 30 ? "…" + m.text.slice(at - 20) : m.text;
+  const from = text.toLowerCase().indexOf(query.toLowerCase());
+  const marked = from < 0 ? [text] : [text.slice(0, from), h("mark", null, text.slice(from, from + query.length)), text.slice(from + query.length)];
+  return h("button", { class: "chat-row", onclick: () => open(m.chat_id, { id: m.message_id, timestamp: m.timestamp }) },
+    h("span", { class: "row-body" },
+      h("span", { class: "row-line" }, h("span", { class: "row-name" }, m.chat_name), h("time", null, listTime(m.timestamp))),
+      h("span", { class: "row-line" }, h("span", { class: "row-preview" }, marked))));
+}
 
-export function bindFilter(input) {
-  if (!input) return;
-  input.addEventListener("input", () => {
-    state.filterText = input.value;
+// clearSearch empties the search box. Returns whether there was anything.
+export function clearSearch() {
+  if (!query) return false;
+  el("search").value = query = "";
+  renderConversations();
+  return true;
+}
+
+export function bindChatList(openChat) {
+  open = openChat;
+  const box = el("search");
+  let timer;
+  box.addEventListener("input", () => {
+    query = box.value.trim();
     renderConversations();
+    clearTimeout(timer);
+    const asked = query;
+    if (asked.length < 2) {
+      found = { query: asked, messages: [] };
+      renderConversations();
+      return;
+    }
+    timer = setTimeout(async () => {
+      const messages = await api("/api/search?q=" + encodeURIComponent(asked)).catch(() => []);
+      if (asked !== query) return; // typed on meanwhile
+      found = { query: asked, messages };
+      renderConversations();
+    }, 200);
   });
+  // Up and down move between the rows.
+  el("conversations").addEventListener("keydown", (e) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const rows = [...el("conversations").querySelectorAll("button")];
+    const next = rows[rows.indexOf(document.activeElement) + step];
+    if (next) next.focus();
+  });
+  // "5m" becomes "6m".
+  setInterval(renderConversations, 60000);
 }

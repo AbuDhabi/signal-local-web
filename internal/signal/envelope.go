@@ -1,6 +1,9 @@
 package signal
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Typed views of the daemon's /api/v1/events envelopes, checked
 // against signal-cli 0.14.11's JsonMessageEnvelope and friends
@@ -21,10 +24,27 @@ type Envelope struct {
 	SyncMessage *SyncMessage `json:"syncMessage,omitempty"`
 	Receipt     *Receipt     `json:"receiptMessage,omitempty"`
 	Typing      *Typing      `json:"typingMessage,omitempty"`
-	// storyMessage / callMessage are not handled yet; kept as raw
-	// so they are never mistaken for other kinds.
+	CallMessage *CallMessage `json:"callMessage,omitempty"`
+	// storyMessage is not handled; kept as raw so it is never mistaken
+	// for another kind.
 	StoryMessage json.RawMessage `json:"storyMessage,omitempty"`
-	CallMessage  json.RawMessage `json:"callMessage,omitempty"`
+}
+
+// CallMessage is one step of a call. A call arrives as several of these
+// (offer, connection updates, hang-up); only the offer starts one.
+type CallMessage struct {
+	Offer *CallOffer `json:"offerMessage,omitempty"`
+}
+
+// CallOffer starts a call; Type is "AUDIO_CALL" or "VIDEO_CALL".
+type CallOffer struct {
+	Type string `json:"type"`
+}
+
+// GroupCallUpdate reports a group call; all updates of one call carry
+// the same EraID.
+type GroupCallUpdate struct {
+	EraID string `json:"eraId"`
 }
 
 // DataMessage is a message, reaction, remote delete or other
@@ -32,28 +52,29 @@ type Envelope struct {
 // the dataMessage inside editMessage and (unwrapped) inside
 // syncMessage.sentMessage.
 type DataMessage struct {
-	Timestamp          int64           `json:"timestamp"`
-	Message            string          `json:"message"`
-	ExpiresInSeconds   int             `json:"expiresInSeconds"`
-	IsExpirationUpdate bool            `json:"isExpirationUpdate,omitempty"`
-	ViewOnce           bool            `json:"viewOnce,omitempty"`
-	Reaction           *Reaction       `json:"reaction,omitempty"`
-	Quote              *Quote          `json:"quote,omitempty"`
-	Attachments        []Attachment    `json:"attachments,omitempty"`
-	Mentions           []Mention       `json:"mentions,omitempty"`
-	TextStyles         []TextStyle     `json:"textStyles,omitempty"`
-	Previews           []Preview       `json:"previews,omitempty"`
-	Sticker            *Sticker        `json:"sticker,omitempty"`
-	RemoteDelete       *RemoteDelete   `json:"remoteDelete,omitempty"`
-	GroupInfo          *GroupInfo      `json:"groupInfo,omitempty"`
-	Contacts           []SharedContact `json:"contacts,omitempty"`
-	Payment            *Payment        `json:"payment,omitempty"`
-	PollCreate         *PollCreate     `json:"pollCreate,omitempty"`
-	PollVote           *PollVote       `json:"pollVote,omitempty"`
-	PollTerminate      *PollTerminate  `json:"pollTerminate,omitempty"`
-	PinMessage         *PinMessage     `json:"pinMessage,omitempty"`
-	UnpinMessage       *UnpinMessage   `json:"unpinMessage,omitempty"`
-	AdminDelete        *AdminDelete    `json:"adminDelete,omitempty"`
+	Timestamp          int64            `json:"timestamp"`
+	Message            string           `json:"message"`
+	ExpiresInSeconds   int              `json:"expiresInSeconds"`
+	IsExpirationUpdate bool             `json:"isExpirationUpdate,omitempty"`
+	ViewOnce           bool             `json:"viewOnce,omitempty"`
+	GroupCallUpdate    *GroupCallUpdate `json:"groupCallUpdate,omitempty"`
+	Reaction           *Reaction        `json:"reaction,omitempty"`
+	Quote              *Quote           `json:"quote,omitempty"`
+	Attachments        []Attachment     `json:"attachments,omitempty"`
+	Mentions           []Mention        `json:"mentions,omitempty"`
+	TextStyles         []TextStyle      `json:"textStyles,omitempty"`
+	Previews           []Preview        `json:"previews,omitempty"`
+	Sticker            *Sticker         `json:"sticker,omitempty"`
+	RemoteDelete       *RemoteDelete    `json:"remoteDelete,omitempty"`
+	GroupInfo          *GroupInfo       `json:"groupInfo,omitempty"`
+	Contacts           []SharedContact  `json:"contacts,omitempty"`
+	Payment            *Payment         `json:"payment,omitempty"`
+	PollCreate         *PollCreate      `json:"pollCreate,omitempty"`
+	PollVote           *PollVote        `json:"pollVote,omitempty"`
+	PollTerminate      *PollTerminate   `json:"pollTerminate,omitempty"`
+	PinMessage         *PinMessage      `json:"pinMessage,omitempty"`
+	UnpinMessage       *UnpinMessage    `json:"unpinMessage,omitempty"`
+	AdminDelete        *AdminDelete     `json:"adminDelete,omitempty"`
 }
 
 // EditMessage edits the message identified by TargetSentTimestamp
@@ -124,12 +145,16 @@ type Reaction struct {
 
 // Quote points at a message identified by AuthorUUID + ID.
 type Quote struct {
-	ID           int64  `json:"id"`
-	Author       string `json:"author,omitempty"`
-	AuthorNumber string `json:"authorNumber,omitempty"`
-	AuthorUUID   string `json:"authorUuid,omitempty"`
-	Text         string `json:"text,omitempty"`
-	GroupID      string `json:"groupId,omitempty"`
+	ID           int64       `json:"id"`
+	Author       string      `json:"author,omitempty"`
+	AuthorNumber string      `json:"authorNumber,omitempty"`
+	AuthorUUID   string      `json:"authorUuid,omitempty"`
+	Text         string      `json:"text,omitempty"`
+	Mentions     []Mention   `json:"mentions,omitempty"`
+	TextStyles   []TextStyle `json:"textStyles,omitempty"`
+	// Attachments of the quoted message: content type and name only.
+	Attachments []Attachment `json:"attachments,omitempty"`
+	GroupID     string       `json:"groupId,omitempty"`
 }
 
 // Attachment is one attachment of a message.
@@ -143,8 +168,8 @@ type Attachment struct {
 	Caption         string `json:"caption,omitempty"`
 	UploadTimestamp *int64 `json:"uploadTimestamp,omitempty"`
 	IsVoiceNote     bool   `json:"isVoiceNote,omitempty"`
-	// LocalPath is our local copy of an uploaded attachment
-	// (roadmap 4.5/4.9), not a daemon field.
+	// LocalPath names our local copy of a file sent from here, inside
+	// data_dir/attachments. Not a daemon field.
 	LocalPath string `json:"local_path,omitempty"`
 }
 
@@ -260,7 +285,7 @@ type SharedContact struct {
 // cause an error; only a missing or malformed envelope is
 // reported as not ok.
 func parseEnvelope(lines []string) (Envelope, bool) {
-	joined := joinLines(lines)
+	joined := strings.Join(lines, "\n")
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(joined), &raw); err != nil {
 		return Envelope{}, false
@@ -282,15 +307,4 @@ func parseEnvelope(lines []string) (Envelope, bool) {
 		return Envelope{}, false
 	}
 	return env, true
-}
-
-func joinLines(lines []string) string {
-	s := ""
-	for i, l := range lines {
-		if i > 0 {
-			s += "\n"
-		}
-		s += l
-	}
-	return s
 }

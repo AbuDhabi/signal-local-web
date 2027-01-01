@@ -2,6 +2,7 @@ package signal
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ func writeFakeDaemon(t *testing.T, behaviour string) string {
 	case "exit":
 		script = "#!/bin/sh\necho 'User +12025550101 is not registered.' >&2\nexit 1\n"
 	case "sleep":
-		script = "#!/bin/sh\nsleep 5\n"
+		script = "#!/bin/sh\nexec sleep 5\n"
 	default:
 		t.Fatalf("unknown behaviour %q", behaviour)
 	}
@@ -49,18 +50,18 @@ func TestStartDaemonReportsEarlyExit(t *testing.T) {
 	bin := writeFakeDaemon(t, "exit")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := NewClient([]string{bin}, "+12025550101", "", "127.0.0.1:7584", true, 30*time.Second)
+	c := NewClient([]string{bin}, "+12025550101", "", "127.0.0.1:1", true, 30*time.Second)
 	defer c.StopDaemon()
 	if err := c.StartDaemon(ctx); err != nil {
 		t.Fatalf("StartDaemon should be non-fatal: %v", err)
 	}
-	if detail := waitForDaemonState(t, c, "exited"); !strings.Contains(detail, "not registered") {
+	if detail := waitForDaemonState(t, c, "restarting"); !strings.Contains(detail, "not registered") {
 		t.Fatalf("detail should include daemon output, got %q", detail)
 	}
 }
 
 func TestStartDaemonNoAccount(t *testing.T) {
-	c := NewClient([]string{"flatpak"}, "", "", "127.0.0.1:7584", true, time.Second)
+	c := NewClient([]string{"flatpak"}, "", "", "127.0.0.1:1", true, time.Second)
 	if err := c.StartDaemon(context.Background()); err != nil {
 		t.Fatalf("StartDaemon: %v", err)
 	}
@@ -70,7 +71,7 @@ func TestStartDaemonNoAccount(t *testing.T) {
 }
 
 func TestStartDaemonDisabled(t *testing.T) {
-	c := NewClient([]string{"flatpak"}, "+12025550101", "", "127.0.0.1:7584", false, time.Second)
+	c := NewClient([]string{"flatpak"}, "+12025550101", "", "127.0.0.1:1", false, time.Second)
 	if err := c.StartDaemon(context.Background()); err != nil {
 		t.Fatalf("StartDaemon: %v", err)
 	}
@@ -104,7 +105,7 @@ func writeFakeLink(t *testing.T) string {
 
 func TestStartLinkReturnsURIAndLinks(t *testing.T) {
 	bin := writeFakeLink(t)
-	c := NewClient([]string{bin}, "", "/data", "127.0.0.1:7584", true, time.Second)
+	c := NewClient([]string{bin}, "", "/data", "127.0.0.1:1", true, time.Second)
 	defer c.StopDaemon()
 	uri, qr, err := c.StartLink("web")
 	if err != nil {
@@ -113,7 +114,7 @@ func TestStartLinkReturnsURIAndLinks(t *testing.T) {
 	if uri != "sgnl://linkdevice?uuid=abc&pub_key=xyz" {
 		t.Fatalf("unexpected URI %q", uri)
 	}
-	if !strings.Contains(qr, "<svg") || !strings.Contains(qr, `<rect x="50" y="40"`) {
+	if !strings.Contains(qr, "<svg") || !strings.Contains(qr, `<rect x="50" y="50"`) {
 		t.Fatalf("expected QR SVG, got %q", qr)
 	}
 	if data, err := os.ReadFile(filepath.Join(filepath.Dir(bin), "args")); err != nil || string(data) != "--data-dir /data link -n web" {
@@ -129,25 +130,70 @@ func TestStartLinkReturnsURIAndLinks(t *testing.T) {
 	t.Fatalf("expected linked, got %+v", c.LinkStatus())
 }
 
+func TestCancelLink(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "link")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho 'sgnl://linkdevice?uuid=abc'\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient([]string{bin}, "", "", "127.0.0.1:1", true, time.Second)
+	for i := 0; i < 2; i++ { // a second attempt must work after the first ended
+		if _, _, err := c.StartLink("web"); err != nil {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+		c.CancelLink()
+		for deadline := time.Now().Add(5 * time.Second); c.LinkStatus().State == "linking"; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("link did not end after cancelling")
+			}
+		}
+	}
+}
+
 func TestStartLinkMissingCommand(t *testing.T) {
-	c := NewClient([]string{"definitely-not-a-real-binary"}, "", "", "127.0.0.1:7584", true, time.Second)
+	c := NewClient([]string{"definitely-not-a-real-binary"}, "", "", "127.0.0.1:1", true, time.Second)
 	if _, _, err := c.StartLink("web"); err == nil {
 		t.Fatal("expected error for missing command")
 	}
 }
 
 func TestHalfBlockQRToSVG(t *testing.T) {
-	// '▀' = upper black, '▄' = lower black, ' ' = both black,
-	// '█' = both white. With quiet zone 4 and scale 10:
-	// black modules at (0,0), (1,1), (0,2).
-	svg := halfBlockQRToSVG([]string{"▀▄", " █"})
-	for _, want := range []string{
-		`<rect x="40" y="40"`,
-		`<rect x="50" y="50"`,
-		`<rect x="40" y="60"`,
-	} {
-		if !strings.Contains(svg, want) {
-			t.Fatalf("missing %s in %s", want, svg)
+	// The top left corner of every QR code: rows of black (#) modules.
+	want := []string{
+		"#######.",
+		"#.....#.",
+		"#.###.#.",
+		"#.###.#.",
+		"#.###.#.",
+		"#.....#.",
+		"#######.",
+	}
+	black := func(x, y int) bool { return y < len(want) && want[y][x] == '#' }
+	// Draw it the way signal-cli's LinkCommand.formatQRCodeLinePair does.
+	var lines []string
+	for y := 0; y < len(want); y += 2 {
+		line := ""
+		for x := range want[0] {
+			switch upper, lower := black(x, y), black(x, y+1); {
+			case upper && lower:
+				line += " "
+			case upper:
+				line += "▄"
+			case lower:
+				line += "▀"
+			default:
+				line += "█"
+			}
+		}
+		lines = append(lines, line)
+	}
+	svg := halfBlockQRToSVG(lines)
+	for y := range want {
+		for x := range want[y] {
+			rect := fmt.Sprintf(`<rect x="%d" y="%d" width="10" height="10" fill="#000000"/>`, (x+4)*10, (y+4)*10)
+			if strings.Contains(svg, rect) != black(x, y) {
+				t.Fatalf("module %d,%d: black should be %v", x, y, black(x, y))
+			}
 		}
 	}
 	if halfBlockQRToSVG(nil) != "" || halfBlockQRToSVG([]string{"▀", "▀▄"}) != "" {
@@ -170,10 +216,12 @@ func TestStartDaemonTimeout(t *testing.T) {
 	bin := writeFakeDaemon(t, "sleep")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := NewClient([]string{bin}, "+12025550101", "", "127.0.0.1:7584", true, time.Second)
+	c := NewClient([]string{bin}, "+12025550101", "", "127.0.0.1:1", true, time.Second)
 	defer c.StopDaemon()
 	if err := c.StartDaemon(ctx); err != nil {
 		t.Fatalf("StartDaemon should be non-fatal: %v", err)
 	}
-	waitForDaemonState(t, c, "timeout")
+	if detail := waitForDaemonState(t, c, "restarting"); !strings.Contains(detail, "did not become ready") {
+		t.Fatalf("detail should say that it timed out, got %q", detail)
+	}
 }

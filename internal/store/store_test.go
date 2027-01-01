@@ -1,8 +1,12 @@
 package store
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/AbuDhabi/signal-local-web/internal/signal"
 )
@@ -50,14 +54,11 @@ func TestUpdateAndLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Update: edit text and record the edit timestamp.
-	m, ok := s.GetByID(signal.MessageID(author, 1))
-	if !ok {
-		t.Fatal("message should exist by id")
-	}
-	m.Text = "edited"
-	m.EditTimestamps = []int64{2}
-	if err := s.Update(m); err != nil {
-		t.Fatal(err)
+	if _, changed, err := s.Modify(signal.MessageID(author, 1), func(m *signal.Message) bool {
+		SetText(m, "edited", 2)
+		return true
+	}); err != nil || !changed {
+		t.Fatalf("modify: %v %v", changed, err)
 	}
 	if got, ok := s.Lookup(author, 1); !ok || got.Text != "edited" {
 		t.Fatalf("lookup by original timestamp failed: %+v %v", got, ok)
@@ -80,7 +81,7 @@ func TestReloadFromDiskAndChatState(t *testing.T) {
 	if _, err := s.Add([]signal.Message{{ChatID: chat, Author: chat, Text: "hi", Timestamp: 1, Direction: "incoming", Status: "received"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetChatState(chat, ChatState{ChatID: chat, LastRead: 1, Pinned: true, Draft: "draft"}); err != nil {
+	if _, err := s.ModifyChat(chat, func(c *ChatState) { c.LastRead, c.Pinned, c.Draft = 1, true, "draft" }); err != nil {
 		t.Fatal(err)
 	}
 	s2, err := New(path)
@@ -117,9 +118,13 @@ func TestOldFormatRenamedToBak(t *testing.T) {
 }
 
 func TestPersistErrorReported(t *testing.T) {
-	// A directory as the store path: writes fail, Add must report it.
-	s, err := New(t.TempDir())
+	path := filepath.Join(t.TempDir(), "messages.json")
+	s, err := New(path)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory in the way of the temporary file: writes fail.
+	if err := os.Mkdir(path+".tmp", 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Add([]signal.Message{{ChatID: "c", Author: "a", Text: "hi", Timestamp: 1}}); err == nil {
@@ -127,20 +132,188 @@ func TestPersistErrorReported(t *testing.T) {
 	}
 }
 
-func TestMessagesWindow(t *testing.T) {
+func TestUnreadableFileIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := New(dir); err == nil { // a directory cannot be read as a file
+		t.Fatal("an unreadable history must stop the program")
+	}
+	path := filepath.Join(dir, "messages.json")
+	if err := os.WriteFile(path, []byte(`{"messages":[{"id"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(path); err == nil {
+		t.Fatal("a damaged history must stop the program")
+	}
+	if data, _ := os.ReadFile(path); string(data) != `{"messages":[{"id"` {
+		t.Fatalf("the file must be left alone: %q", data)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(path); err != nil {
+		t.Fatalf("an empty file is fine: %v", err)
+	}
+}
+
+func TestMessagesRange(t *testing.T) {
 	s, err := New("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat := "22222222-2222-2222-2222-222222222222"
-	for i := 1; i <= 5; i++ {
-		s.Add([]signal.Message{{ChatID: chat, Author: chat, Text: "m", Timestamp: int64(i)}})
+	for i, ts := range []int64{1, 2, 3, 3, 4, 5} {
+		s.Add([]signal.Message{{ID: fmt.Sprint(i), ChatID: "c", Timestamp: ts}})
 	}
-	if got := s.MessagesWindow(chat, 2, 0); len(got) != 2 || got[0].Timestamp != 4 || got[1].Timestamp != 5 {
-		t.Fatalf("last 2 window: %+v", got)
+	for _, tc := range []struct {
+		r    Range
+		want string
+	}{
+		{Range{}, "012345"},
+		{Range{Limit: 2}, "45"},
+		{Range{Limit: 3}, "2345"}, // both with timestamp 3
+		{Range{Limit: 1, Before: 3}, "1"},
+		{Range{From: 3}, "2345"},
+	} {
+		got := ""
+		for _, m := range s.Messages("c", tc.r) {
+			got += m.ID
+		}
+		if got != tc.want {
+			t.Errorf("%+v: got %s, want %s", tc.r, got, tc.want)
+		}
 	}
-	if got := s.MessagesWindow(chat, 2, 4); len(got) != 2 || got[0].Timestamp != 2 || got[1].Timestamp != 3 {
-		t.Fatalf("before window: %+v", got)
+}
+
+func TestStatusRules(t *testing.T) {
+	for _, tc := range [][3]string{
+		{"sending", "sent", "sent"}, {"sending", "failed", "failed"}, {"sending", "delivered", "delivered"},
+		{"delivered", "sent", "delivered"}, {"delivered", "failed", "delivered"}, {"sent", "failed", "sent"},
+		{"read", "delivered", "read"}, {"failed", "sent", "failed"}, {"failed", "delivered", "delivered"},
+		{"failed", "sending", "sending"}, {"sent", "sending", "sent"},
+	} {
+		if got := nextStatus(tc[0], tc[1]); got != tc[2] {
+			t.Errorf("%s then %s: got %s, want %s", tc[0], tc[1], got, tc[2])
+		}
+	}
+}
+
+func TestSortPinnedAndArchived(t *testing.T) {
+	s, _ := New("")
+	for i, chat := range []string{"old", "new", "pinned", "archived"} {
+		s.Add([]signal.Message{{ChatID: chat, Author: "a", Text: "x", Timestamp: int64(i + 1)}})
+	}
+	s.Add([]signal.Message{{ChatID: "archived", Author: "a", Text: "x", Timestamp: 99}})
+	s.ModifyChat("pinned", func(c *ChatState) { c.Pinned = true })
+	s.ModifyChat("archived", func(c *ChatState) { c.Archived = true })
+	s.ModifyChat("new", func(c *ChatState) { c.Muted = true })
+	var got []string
+	for _, c := range s.Conversations() {
+		got = append(got, c.ChatID)
+	}
+	if strings.Join(got, " ") != "pinned new old archived" {
+		t.Fatalf("order: %v", got)
+	}
+}
+
+// Files of deleted and expired messages must go too, but only our own
+// copies and only when nothing else uses them.
+func TestFilesAreRemovedWithMessages(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "messages.json")
+	s, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	att := filepath.Join(dir, "attachments")
+	if err := os.Mkdir(att, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exists := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return err == nil
+	}
+	for _, name := range []string{"attachments/a", "attachments/b", "attachments/shared", "attachments/c", "attachments/unused", "outside"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	message := func(ts int64, files ...string) signal.Message {
+		m := signal.Message{ChatID: "c", Author: "me", Text: "secret", Timestamp: ts, Direction: "outgoing", Status: "sent"}
+		for _, f := range files {
+			m.Attachments = append(m.Attachments, signal.Attachment{LocalPath: f})
+		}
+		return m
+	}
+	expiring := message(3, "c")
+	expiring.ExpiresInSeconds, expiring.ExpireStart = 1, 3
+	s.Add([]signal.Message{message(1, "a", "shared", "../outside"), message(2, filepath.Join(att, "b"), "shared"), expiring})
+
+	if _, changed, err := s.Modify("me:1", Scrub); !changed || err != nil {
+		t.Fatalf("scrub: %v %v", changed, err)
+	}
+	if exists("attachments/a") || !exists("attachments/shared") || !exists("outside") {
+		t.Fatal("deleting for everyone must remove only our unused copies")
+	}
+	if data, _ := os.ReadFile(path); strings.Count(string(data), "secret") != 2 {
+		t.Fatalf("the text must be gone from the file: %s", data)
+	}
+	s.Remove("me:2")
+	if exists("attachments/b") || exists("attachments/shared") {
+		t.Fatal("deleting for me must remove the files")
+	}
+	if _, err := s.PurgeExpired(5000); err != nil || exists("attachments/c") {
+		t.Fatalf("expiry must remove the files: %v", err)
+	}
+	s.RemoveUnusedFiles(time.Hour)
+	if !exists("attachments/unused") {
+		t.Fatal("a fresh upload must stay")
+	}
+	s.RemoveUnusedFiles(0)
+	if exists("attachments/unused") {
+		t.Fatal("an old unused upload must go")
+	}
+}
+
+func TestReloadRepairsAndKeepsEventID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "messages.json")
+	s, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Add([]signal.Message{{ChatID: "c", Author: "me", Text: "x", Timestamp: 1, Direction: "outgoing", Status: "sending"}})
+	env := signal.Envelope{SourceUUID: "c", Timestamp: 2, DataMessage: &signal.DataMessage{Timestamp: 2, Message: "hi"}}
+	if _, err := s.ApplyEvent("7-3", env, "me", 2); err != nil {
+		t.Fatal(err)
+	}
+	s, err = New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.LastEventID() != "7-3" {
+		t.Fatalf("event id: %q", s.LastEventID())
+	}
+	if m, _ := s.GetByID("me:1"); m.Status != "failed" {
+		t.Fatalf("a cut off send must be failed after a restart: %+v", m)
+	}
+}
+
+func TestSetOwnUUIDMovesMessages(t *testing.T) {
+	s, _ := New("")
+	s.Add([]signal.Message{
+		{ChatID: "+1", Author: "+1", Text: "note", Timestamp: 1, Direction: "outgoing", Status: "sent"},
+		{ChatID: "alice", Author: "+1", Text: "hi", Timestamp: 2, Direction: "outgoing", Status: "sent"},
+		{ChatID: "alice", Author: "alice", Text: "yo", Timestamp: 3, Direction: "incoming", Reactions: []signal.ReactionEntry{{Author: "+1", Emoji: "x"}}},
+	})
+	if moved, err := s.SetOwnUUID("+1", "me"); !moved || err != nil {
+		t.Fatalf("move: %v %v", moved, err)
+	}
+	if len(s.MessagesFor("me")) != 1 || len(s.MessagesFor("+1")) != 0 || s.OwnUUID("+1") != "me" {
+		t.Fatal("Note to Self must move to the UUID chat")
+	}
+	if m, ok := s.GetByID("+1:2"); !ok || m.ID != "me:2" || m.Author != "me" {
+		t.Fatalf("the old id must still work: %+v %v", m, ok)
+	}
+	if m, _ := s.GetByID("alice:3"); m.Reactions[0].Author != "me" {
+		t.Fatalf("our reaction must move: %+v", m.Reactions)
 	}
 }
 

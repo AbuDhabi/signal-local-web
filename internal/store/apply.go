@@ -1,260 +1,215 @@
 package store
 
 import (
+	"fmt"
+
 	"github.com/AbuDhabi/signal-local-web/internal/signal"
 )
 
-// ApplyResult reports what applying one envelope changed. The
-// web layer uses ReloadContacts / ReloadGroups to refresh
-// contacts and groups (roadmap 2.5).
+// ApplyResult reports what applying one envelope did.
 type ApplyResult struct {
-	Changed        bool
-	ChatID         string
-	ReloadContacts bool
-	ReloadGroups   bool
+	Chats []string // the chats that changed
+	// New is the message from someone else that was added, if any.
+	New *signal.Message
+	// Reload means that contacts or groups changed.
+	Reload bool
 }
 
-// ApplyEnvelope is the single place that turns an incoming
-// envelope into store changes (roadmap 2.4). It is idempotent:
-// replayed envelopes (reconnect replays) add nothing twice.
-// Unknown targets (edits, reactions, deletes, receipts for
-// messages we do not have) are ignored.
-func (s *Store) ApplyEnvelope(env signal.Envelope, ownUUID string) (ApplyResult, error) {
-	var result ApplyResult
+func (r *ApplyResult) changed(chatID string) {
+	for _, c := range r.Chats {
+		if c == chatID {
+			return
+		}
+	}
+	r.Chats = append(r.Chats, chatID)
+}
+
+// ApplyEvent is the single place that turns an incoming envelope into
+// store changes (roadmap 2.4). It is idempotent: replayed envelopes
+// (reconnect replays) add nothing twice. Unknown targets (edits,
+// reactions, deletes, receipts for messages we do not have) are
+// ignored. The event id is saved together with what the event changed;
+// now is the current time in milliseconds.
+func (s *Store) ApplyEvent(id string, env signal.Envelope, ownUUID string, now int64) (ApplyResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := applier{Store: s, env: env, now: now}
+	author := envelopeAuthor(env)
 	switch {
 	case env.DataMessage != nil:
-		author := envelopeAuthor(env)
-		if author == "" {
-			return result, nil
-		}
-		result.ChatID = signal.ChatIDForEnvelope(env)
-		changed, err := s.applyDataMessage(env.DataMessage, author, result.ChatID, "incoming")
-		result.Changed = changed
-		return result, err
+		a.dataMessage(env.DataMessage, author, signal.ChatIDForEnvelope(env), "incoming")
 	case env.EditMessage != nil:
-		author := envelopeAuthor(env)
-		if author == "" {
-			return result, nil
-		}
-		changed, err := s.applyEdit(env.EditMessage, author)
-		result.Changed = changed
-		return result, err
+		a.edit(env.EditMessage, author)
 	case env.SyncMessage != nil:
-		var firstErr error
-		sm := env.SyncMessage
-		if sm.Type == "CONTACTS_SYNC" {
-			result.ReloadContacts = true
+		if ownUUID != "" {
+			author = ownUUID
 		}
-		if sm.Type == "GROUPS_SYNC" {
-			result.ReloadGroups = true
-		}
-		if sm.SentMessage != nil {
-			author := ownUUID
-			if author == "" {
-				author = envelopeAuthor(env)
-			}
-			if author != "" {
-				if sm.SentMessage.EditMessage != nil {
-					changed, err := s.applyEdit(sm.SentMessage.EditMessage, author)
-					result.Changed = result.Changed || changed
-					if err != nil && firstErr == nil {
-						firstErr = err
-					}
-				} else {
-					chatID := sm.SentMessage.DestinationUUID
-					if chatID == "" {
-						chatID = sm.SentMessage.DestinationNumber
-					}
-					if chatID == "" {
-						chatID = sm.SentMessage.Destination
-					}
-					if sm.SentMessage.GroupInfo != nil && sm.SentMessage.GroupInfo.GroupID != "" {
-						chatID = signal.GroupChatID(sm.SentMessage.GroupInfo.GroupID)
-					}
-					result.ChatID = chatID
-					changed, err := s.applyDataMessage(&sm.SentMessage.DataMessage, author, chatID, "outgoing")
-					result.Changed = result.Changed || changed
-					if err != nil && firstErr == nil {
-						firstErr = err
-					}
-				}
-			}
-		}
-		for _, read := range sm.ReadMessages {
-			chatID := read.SenderUUID
-			if chatID == "" {
-				chatID = read.SenderNumber
-			}
-			if chatID == "" {
-				chatID = read.Sender
-			}
-			if chatID == "" {
-				continue
-			}
-			if s.GetChatState(chatID).LastRead < read.Timestamp {
-				if err := s.MarkRead(chatID, read.Timestamp); err != nil && firstErr == nil {
-					firstErr = err
-				}
-				result.Changed = true
-				result.ChatID = chatID
-			}
-		}
-		return result, firstErr
+		a.syncMessage(env.SyncMessage, author)
 	case env.Receipt != nil:
-		changed, err := s.applyReceipt(env.Receipt)
-		result.Changed = changed
-		return result, err
-	case len(env.CallMessage) > 0:
-		// Calls are not handled: store a placeholder so the
-		// message is never dropped silently (roadmap 4.11).
-		author := envelopeAuthor(env)
-		if author == "" {
-			return result, nil
+		a.receipt(env.Receipt)
+	case env.CallMessage != nil && env.CallMessage.Offer != nil && author != "":
+		// The other steps of the same call (connection updates,
+		// hang-up) are not messages of their own.
+		text := "Voice call"
+		if env.CallMessage.Offer.Type == "VIDEO_CALL" {
+			text = "Video call"
 		}
-		result.ChatID = author
-		added, err := s.Add([]signal.Message{
-			{ID: signal.MessageID(author, env.Timestamp), ChatID: author, Author: author,
-				Text: "Call", Timestamp: env.Timestamp, Direction: "incoming", Status: "received"},
+		a.add(signal.Message{
+			ID: signal.MessageID(author, env.Timestamp), ChatID: author, Author: author, Timestamp: env.Timestamp,
+			Text: text, Kind: signal.KindCall, Direction: "incoming", Status: "received",
 		})
-		result.Changed = added > 0
-		return result, err
 	}
 	// Typing and other kinds are not stored.
-	return result, nil
+	if id != "" {
+		s.lastEventID = id
+	}
+	if len(a.result.Chats) == 0 {
+		return a.result, nil // the id goes along with the next change
+	}
+	err := s.persistLocked()
+	s.removeFilesLocked(a.old...)
+	return a.result, err
 }
 
 // envelopeAuthor is the envelope's source identity: UUID first,
 // then number, then legacy source.
 func envelopeAuthor(env signal.Envelope) string {
-	if env.SourceUUID != "" {
-		return env.SourceUUID
-	}
-	if env.SourceNumber != "" {
-		return env.SourceNumber
-	}
-	return env.Source
+	return firstOf(env.SourceUUID, env.SourceNumber, env.Source)
 }
 
-// applyDataMessage stores a data message, or applies its
-// reaction / remote delete to the target message.
-func (s *Store) applyDataMessage(dm *signal.DataMessage, author, chatID, direction string) (bool, error) {
-	if dm == nil {
-		return false, nil
+func firstOf(ids ...string) string {
+	for _, id := range ids {
+		if id != "" {
+			return id
+		}
 	}
-	if dm.Reaction != nil {
-		targetAuthor := dm.Reaction.TargetAuthorUUID
-		if targetAuthor == "" {
-			targetAuthor = dm.Reaction.TargetAuthorNumber
-		}
-		if targetAuthor == "" {
-			targetAuthor = dm.Reaction.TargetAuthor
-		}
-		target, ok := s.Lookup(targetAuthor, dm.Reaction.TargetSentTimestamp)
-		if !ok {
-			return false, nil
-		}
-		if dm.Reaction.IsRemove {
-			kept := make([]signal.ReactionEntry, 0, len(target.Reactions))
-			for _, r := range target.Reactions {
-				if r.Author != author {
-					kept = append(kept, r)
-				}
-			}
-			if len(kept) == len(target.Reactions) {
-				return false, nil
-			}
-			target.Reactions = kept
+	return ""
+}
+
+// applier applies one envelope while the store is locked.
+type applier struct {
+	*Store
+	env    signal.Envelope
+	now    int64
+	result ApplyResult
+	old    []signal.Message // previous versions, for removing their files
+}
+
+// change runs f on the message of author with that timestamp (of any
+// version), if there is one. f returns whether it changed anything.
+func (a *applier) change(author string, timestamp int64, f func(m *signal.Message) bool) {
+	i, ok := a.lookupLocked(author, timestamp)
+	if !ok {
+		return
+	}
+	m := a.messages[i]
+	if !f(&m) {
+		return
+	}
+	a.old = append(a.old, a.messages[i])
+	a.messages[i] = m
+	a.result.changed(m.ChatID)
+}
+
+func (a *applier) add(m signal.Message) {
+	if !a.addLocked(m) {
+		return
+	}
+	a.result.changed(m.ChatID)
+	if m.Direction == "incoming" && m.Kind != signal.KindInfo {
+		a.result.New = &m
+	}
+}
+
+func (a *applier) syncMessage(sm *signal.SyncMessage, author string) {
+	if sm.Type == "CONTACTS_SYNC" || sm.Type == "GROUPS_SYNC" || sm.BlockedNumbers != nil || sm.BlockedGroupIDs != nil {
+		a.result.Reload = true
+	}
+	if sent := sm.SentMessage; sent != nil && author != "" {
+		if sent.EditMessage != nil {
+			a.edit(sent.EditMessage, author)
 		} else {
-			kept := make([]signal.ReactionEntry, 0, len(target.Reactions)+1)
-			for _, r := range target.Reactions {
-				if r.Author != author {
-					kept = append(kept, r)
+			chatID := firstOf(sent.DestinationUUID, sent.DestinationNumber, sent.Destination)
+			if sent.GroupInfo != nil && sent.GroupInfo.GroupID != "" {
+				chatID = signal.GroupChatID(sent.GroupInfo.GroupID)
+			}
+			a.dataMessage(&sent.DataMessage, author, chatID, "outgoing")
+		}
+	}
+	// readMessages names the author of each message, which is not the
+	// chat when it was in a group: find the message and use its chat.
+	readAt := a.env.Timestamp
+	if readAt <= 0 || readAt > a.now {
+		readAt = a.now
+	}
+	for _, read := range sm.ReadMessages {
+		i, ok := a.lookupLocked(firstOf(read.SenderUUID, read.SenderNumber, read.Sender), read.Timestamp)
+		if !ok {
+			continue
+		}
+		if m := a.messages[i]; a.markReadLocked(m.ChatID, m.Timestamp, readAt) {
+			a.result.changed(m.ChatID)
+		}
+	}
+}
+
+// dataMessage stores a data message, or applies its reaction or
+// deletion to the target message.
+func (a *applier) dataMessage(dm *signal.DataMessage, author, chatID, direction string) {
+	if author == "" || chatID == "" {
+		return
+	}
+	groupUpdate := dm.GroupInfo != nil && dm.GroupInfo.Type == "UPDATE"
+	if groupUpdate {
+		a.result.Reload = true
+	}
+	switch {
+	case dm.Reaction != nil:
+		r := dm.Reaction
+		emoji := r.Emoji
+		if r.IsRemove {
+			emoji = ""
+		}
+		a.change(firstOf(r.TargetAuthorUUID, r.TargetAuthorNumber, r.TargetAuthor), r.TargetSentTimestamp, func(m *signal.Message) bool {
+			had := ""
+			for _, e := range m.Reactions {
+				if e.Author == author {
+					had = e.Emoji
 				}
 			}
-			kept = append(kept, signal.ReactionEntry{Author: author, Emoji: dm.Reaction.Emoji})
-			target.Reactions = kept
-		}
-		return true, s.Update(target)
-	}
-	if dm.AdminDelete != nil {
+			if m.Deleted || had == emoji {
+				return false
+			}
+			m.Reactions = WithReaction(m.Reactions, author, emoji)
+			return true
+		})
+		return
+	case dm.AdminDelete != nil:
 		// A group admin deletes someone else's message: look up
 		// by the target's author, not the envelope's author.
-		targetAuthor := dm.AdminDelete.TargetAuthorUUID
-		if targetAuthor == "" {
-			targetAuthor = dm.AdminDelete.TargetAuthorNumber
-		}
-		if targetAuthor == "" {
-			targetAuthor = dm.AdminDelete.TargetAuthor
-		}
-		ts := dm.AdminDelete.TargetTimestamp
+		d := dm.AdminDelete
+		ts := d.TargetTimestamp
 		if ts == 0 {
-			ts = dm.AdminDelete.TargetSentTimestamp
+			ts = d.TargetSentTimestamp
 		}
-		target, ok := s.Lookup(targetAuthor, ts)
-		if !ok || target.Deleted {
-			return false, nil
-		}
-		target.Deleted = true
-		return true, s.Update(target)
-	}
-	if dm.PollVote != nil || dm.PollTerminate != nil || dm.PinMessage != nil || dm.UnpinMessage != nil {
+		a.change(firstOf(d.TargetAuthorUUID, d.TargetAuthorNumber, d.TargetAuthor), ts, Scrub)
+		return
+	case dm.RemoteDelete != nil:
+		// Only the message's author can delete it: looking it up
+		// by the envelope's author enforces that.
+		a.change(author, dm.RemoteDelete.TargetTimestamp, Scrub)
+		return
+	case dm.PollVote != nil || dm.PollTerminate != nil || dm.PinMessage != nil || dm.UnpinMessage != nil:
 		// Votes, termination, and pins act on an existing
 		// message; they are not new bubbles.
-		return false, nil
+		return
 	}
-	if dm.RemoteDelete != nil {
-		// Only the message's author can delete it: Lookup by
-		// the envelope's author enforces that.
-		target, ok := s.Lookup(author, dm.RemoteDelete.TargetTimestamp)
-		if !ok || target.Deleted {
-			return false, nil
-		}
-		target.Deleted = true
-		return true, s.Update(target)
-	}
-	if dm.IsExpirationUpdate {
-		// Disappearing-messages setting change for this chat
-		// (roadmap 4.9): record it; messages carry their own
-		// expiresInSeconds and are purged from their read/send time.
-		state := s.GetChatState(chatID)
-		if state.ExpiresInSeconds == dm.ExpiresInSeconds {
-			return false, nil
-		}
-		state.ExpiresInSeconds = dm.ExpiresInSeconds
-		return true, s.SetChatState(chatID, state)
-	}
-	if dm.GroupInfo != nil && dm.GroupInfo.Type == "UPDATE" && dm.Message == "" && len(dm.Attachments) == 0 {
-		return false, nil
-	}
-	if dm.Message == "" && len(dm.Attachments) == 0 && dm.Sticker == nil && dm.Quote == nil && len(dm.Contacts) == 0 && dm.PollCreate == nil && dm.Payment == nil {
-		return false, nil
-	}
-	// Placeholders for content we cannot render (roadmap 4.11):
-	// stickers, shared contacts, view-once media, polls, payments.
-	text := dm.Message
-	if text == "" && dm.Sticker != nil {
-		text = "Sticker"
-	}
-	if text == "" && len(dm.Contacts) > 0 {
-		text = "Shared contact"
-	}
-	if text == "" && dm.ViewOnce {
-		text = "View-once message"
-	}
-	if text == "" && dm.PollCreate != nil {
-		text = "Poll"
-		if dm.PollCreate.Question != "" {
-			text = "Poll: " + dm.PollCreate.Question
-		}
-	}
-	if text == "" && dm.Payment != nil {
-		text = "Payment"
-	}
+
 	m := signal.Message{
 		ID:               signal.MessageID(author, dm.Timestamp),
 		ChatID:           chatID,
 		Author:           author,
-		Text:             text,
+		Text:             dm.Message,
 		Sticker:          dm.Sticker,
 		Timestamp:        dm.Timestamp,
 		Direction:        direction,
@@ -269,101 +224,144 @@ func (s *Store) applyDataMessage(dm *signal.DataMessage, author, chatID, directi
 	if direction == "outgoing" {
 		m.Status = "sent"
 	}
-	added, err := s.Add([]signal.Message{m})
-	return added > 0, err
-}
-
-// applyEdit replaces the target message's text with the edit's
-// data message and records the edit's timestamp.
-func (s *Store) applyEdit(edit *signal.EditMessage, author string) (bool, error) {
-	if edit == nil || edit.DataMessage == nil {
-		return false, nil
+	// Placeholders for content we cannot render (roadmap 4.11).
+	placeholder := ""
+	switch {
+	case dm.IsExpirationUpdate:
+		a.setTimer(chatID, dm.ExpiresInSeconds)
+		a.add(TimerLine(m, dm.ExpiresInSeconds))
+		return
+	case dm.GroupCallUpdate != nil:
+		// One call sends several updates; show it once.
+		if dm.GroupCallUpdate.EraID != "" {
+			m.ID = "groupcall:" + dm.GroupCallUpdate.EraID
+			m.Kind, m.Text, m.ExpiresInSeconds = signal.KindCall, "Group call", 0
+			a.add(m)
+		}
+		return
+	case dm.ViewOnce:
+		placeholder = "View-once message"
+		m.Attachments = nil
+	case dm.Sticker != nil:
+		placeholder = "Sticker"
+	case len(dm.Contacts) > 0:
+		placeholder = "Shared contact"
+	case dm.PollCreate != nil:
+		placeholder = "Poll"
+		if dm.PollCreate.Question != "" {
+			placeholder = "Poll: " + dm.PollCreate.Question
+		}
+	case dm.Payment != nil:
+		placeholder = "Payment"
 	}
-	target, ok := s.Lookup(author, edit.TargetSentTimestamp)
-	if !ok {
-		return false, nil
+	if m.Text == "" {
+		m.Text = placeholder
 	}
-	target.Text = edit.DataMessage.Message
-	if len(edit.DataMessage.Attachments) > 0 {
-		target.Attachments = edit.DataMessage.Attachments
+	if m.Text == "" && len(m.Attachments) == 0 && m.Quote == nil {
+		return
 	}
-	if edit.DataMessage.Quote != nil {
-		target.Quote = edit.DataMessage.Quote
-	}
-	for _, et := range target.EditTimestamps {
-		if et == edit.DataMessage.Timestamp {
-			return false, nil
+	// signal-cli takes the timer over from every message; our copy of
+	// the contact or group is out of date when it differs.
+	a.setTimer(chatID, dm.ExpiresInSeconds)
+	if m.ExpiresInSeconds > 0 {
+		if direction == "outgoing" {
+			m.ExpireStart = m.Timestamp
+		} else if m.Timestamp <= a.chats[chatID].LastRead {
+			m.ExpireStart = a.now // read already
 		}
 	}
-	target.EditTimestamps = append(target.EditTimestamps, edit.DataMessage.Timestamp)
-	return true, s.Update(target)
+	a.add(m)
 }
 
-// applyReceipt advances outgoing messages' status (never
-// backwards) from a receipt's timestamps.
-func (s *Store) applyReceipt(receipt *signal.Receipt) (bool, error) {
-	if receipt == nil {
-		return false, nil
+// setTimer remembers a chat's disappearing-messages setting and asks
+// for a reload of contacts and groups when it changed.
+func (a *applier) setTimer(chatID string, seconds int) {
+	state := a.chats[chatID]
+	if state.ExpiresInSeconds == seconds {
+		return
 	}
-	var want string
+	state.ChatID = chatID
+	state.ExpiresInSeconds = seconds
+	a.chats[chatID] = state
+	a.result.Reload = true
+}
+
+// TimerLine turns m into the line that says that the
+// disappearing-messages setting was changed.
+func TimerLine(m signal.Message, seconds int) signal.Message {
+	m.Kind = signal.KindInfo
+	m.ExpiresInSeconds = 0
+	m.Text = "Disappearing messages turned off"
+	if seconds > 0 {
+		m.Text = "Disappearing messages set to " + durationText(seconds)
+	}
+	return m
+}
+
+func durationText(seconds int) string {
+	for _, unit := range []struct {
+		seconds int
+		name    string
+	}{{7 * 24 * 3600, "week"}, {24 * 3600, "day"}, {3600, "hour"}, {60, "minute"}, {1, "second"}} {
+		if n := seconds / unit.seconds; seconds%unit.seconds == 0 {
+			if n == 1 {
+				return "1 " + unit.name
+			}
+			return fmt.Sprintf("%d %ss", n, unit.name)
+		}
+	}
+	return ""
+}
+
+// edit replaces the target message's content with the edit's and
+// records the edit's timestamp. An edit older than the version we have
+// is ignored.
+func (a *applier) edit(edit *signal.EditMessage, author string) {
+	dm := edit.DataMessage
+	if dm == nil {
+		return
+	}
+	a.change(author, edit.TargetSentTimestamp, func(m *signal.Message) bool {
+		if m.Deleted || dm.Timestamp <= LatestVersion(*m) {
+			return false
+		}
+		SetText(m, dm.Message, dm.Timestamp)
+		m.Mentions, m.TextStyles = dm.Mentions, dm.TextStyles
+		if len(dm.Attachments) > 0 {
+			m.Attachments = dm.Attachments
+		}
+		if dm.Quote != nil {
+			m.Quote = dm.Quote
+		}
+		return true
+	})
+}
+
+// SetText makes text the message's newest version. The old mentions
+// and styles belong to the old words, so they go.
+func SetText(m *signal.Message, text string, timestamp int64) {
+	m.Text = text
+	m.Mentions, m.TextStyles = nil, nil
+	m.EditTimestamps = append(m.EditTimestamps[:len(m.EditTimestamps):len(m.EditTimestamps)], timestamp)
+}
+
+// receipt advances our messages' status (never backwards).
+func (a *applier) receipt(receipt *signal.Receipt) {
+	want := ""
 	switch {
 	case receipt.IsRead || receipt.IsViewed:
 		want = "read"
 	case receipt.IsDelivery:
 		want = "delivered"
 	default:
-		return false, nil
+		return
 	}
-	changed := false
-	var firstErr error
 	for _, ts := range receipt.Timestamps {
-		target, ok := s.lookupOutgoing(ts)
-		if !ok || statusRank(target.Status) >= statusRank(want) {
-			continue
-		}
-		target.Status = want
-		if err := s.Update(target); err != nil && firstErr == nil {
-			firstErr = err
-		}
-		changed = true
-	}
-	return changed, firstErr
-}
-
-// lookupOutgoing finds an outgoing message by timestamp (original
-// or edit timestamp), without needing the author's UUID.
-func (s *Store) lookupOutgoing(timestamp int64) (signal.Message, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, m := range s.messages {
-		if m.Direction != "outgoing" {
-			continue
-		}
-		if m.Timestamp == timestamp {
-			return m, true
-		}
-		for _, et := range m.EditTimestamps {
-			if et == timestamp {
-				return m, true
+		for i := range a.messages {
+			m := &a.messages[i]
+			if m.Direction == "outgoing" && hasVersion(*m, ts) && advance(m, want) {
+				a.result.changed(m.ChatID)
 			}
 		}
-	}
-	return signal.Message{}, false
-}
-
-func statusRank(status string) int {
-	switch status {
-	case "failed":
-		return 0
-	case "sending":
-		return 1
-	case "sent":
-		return 2
-	case "delivered":
-		return 3
-	case "read":
-		return 4
-	default:
-		return 0
 	}
 }
