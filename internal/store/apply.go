@@ -176,6 +176,32 @@ func (s *Store) applyDataMessage(dm *signal.DataMessage, author, chatID, directi
 		}
 		return true, s.Update(target)
 	}
+	if dm.AdminDelete != nil {
+		// A group admin deletes someone else's message: look up
+		// by the target's author, not the envelope's author.
+		targetAuthor := dm.AdminDelete.TargetAuthorUUID
+		if targetAuthor == "" {
+			targetAuthor = dm.AdminDelete.TargetAuthorNumber
+		}
+		if targetAuthor == "" {
+			targetAuthor = dm.AdminDelete.TargetAuthor
+		}
+		ts := dm.AdminDelete.TargetTimestamp
+		if ts == 0 {
+			ts = dm.AdminDelete.TargetSentTimestamp
+		}
+		target, ok := s.Lookup(targetAuthor, ts)
+		if !ok || target.Deleted {
+			return false, nil
+		}
+		target.Deleted = true
+		return true, s.Update(target)
+	}
+	if dm.PollVote != nil || dm.PollTerminate != nil || dm.PinMessage != nil || dm.UnpinMessage != nil {
+		// Votes, termination, and pins act on an existing
+		// message; they are not new bubbles.
+		return false, nil
+	}
 	if dm.RemoteDelete != nil {
 		// Only the message's author can delete it: Lookup by
 		// the envelope's author enforces that.
@@ -200,11 +226,11 @@ func (s *Store) applyDataMessage(dm *signal.DataMessage, author, chatID, directi
 	if dm.GroupInfo != nil && dm.GroupInfo.Type == "UPDATE" && dm.Message == "" && len(dm.Attachments) == 0 {
 		return false, nil
 	}
-	if dm.Message == "" && len(dm.Attachments) == 0 && dm.Sticker == nil && dm.Quote == nil && len(dm.Contacts) == 0 {
+	if dm.Message == "" && len(dm.Attachments) == 0 && dm.Sticker == nil && dm.Quote == nil && len(dm.Contacts) == 0 && dm.PollCreate == nil && dm.Payment == nil {
 		return false, nil
 	}
 	// Placeholders for content we cannot render (roadmap 4.11):
-	// stickers, shared contacts, view-once media.
+	// stickers, shared contacts, view-once media, polls, payments.
 	text := dm.Message
 	if text == "" && dm.Sticker != nil {
 		text = "Sticker"
@@ -214,6 +240,15 @@ func (s *Store) applyDataMessage(dm *signal.DataMessage, author, chatID, directi
 	}
 	if text == "" && dm.ViewOnce {
 		text = "View-once message"
+	}
+	if text == "" && dm.PollCreate != nil {
+		text = "Poll"
+		if dm.PollCreate.Question != "" {
+			text = "Poll: " + dm.PollCreate.Question
+		}
+	}
+	if text == "" && dm.Payment != nil {
+		text = "Payment"
 	}
 	m := signal.Message{
 		ID:             signal.MessageID(author, dm.Timestamp),

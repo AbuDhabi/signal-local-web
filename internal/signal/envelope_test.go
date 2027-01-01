@@ -120,6 +120,33 @@ func TestParseEnvelopeTable(t *testing.T) {
 			},
 		},
 		{
+			name: "dataMessage pollCreate",
+			json: `{"envelope":{"sourceUuid":"22222222-2222-2222-2222-222222222222","timestamp":1300,"dataMessage":{"timestamp":1300,"pollCreate":{"question":"Lunch?","allowMultiple":false,"options":["pizza","salad"]}}}}`,
+			check: func(t *testing.T, env Envelope) {
+				if env.DataMessage == nil || env.DataMessage.PollCreate == nil || env.DataMessage.PollCreate.Question != "Lunch?" || len(env.DataMessage.PollCreate.Options) != 2 {
+					t.Fatalf("bad pollCreate: %+v", env.DataMessage)
+				}
+			},
+		},
+		{
+			name: "dataMessage payment",
+			json: `{"envelope":{"sourceUuid":"22222222-2222-2222-2222-222222222222","timestamp":1400,"dataMessage":{"timestamp":1400,"payment":{"note":"dinner","receipt":"AA=="}}}}`,
+			check: func(t *testing.T, env Envelope) {
+				if env.DataMessage == nil || env.DataMessage.Payment == nil || env.DataMessage.Payment.Note != "dinner" {
+					t.Fatalf("bad payment: %+v", env.DataMessage)
+				}
+			},
+		},
+		{
+			name: "dataMessage adminDelete",
+			json: `{"envelope":{"sourceUuid":"33333333-3333-3333-3333-333333333333","timestamp":1500,"dataMessage":{"timestamp":1500,"adminDelete":{"targetAuthorUuid":"22222222-2222-2222-2222-222222222222","targetTimestamp":100,"targetSentTimestamp":100}}}}`,
+			check: func(t *testing.T, env Envelope) {
+				if env.DataMessage == nil || env.DataMessage.AdminDelete == nil || env.DataMessage.AdminDelete.TargetAuthorUUID != "22222222-2222-2222-2222-222222222222" || env.DataMessage.AdminDelete.TargetTimestamp != 100 {
+					t.Fatalf("bad adminDelete: %+v", env.DataMessage)
+				}
+			},
+		},
+		{
 			name: "quote",
 			json: `{"envelope":{"sourceUuid":"22222222-2222-2222-2222-222222222222","timestamp":1200,"dataMessage":{"timestamp":1200,"message":"reply","quote":{"id":100,"authorUuid":"11111111-1111-1111-1111-111111111111","text":"hi"}}}}`,
 			check: func(t *testing.T, env Envelope) {

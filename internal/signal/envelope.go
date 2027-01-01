@@ -47,7 +47,13 @@ type DataMessage struct {
 	RemoteDelete     *RemoteDelete `json:"remoteDelete,omitempty"`
 	GroupInfo        *GroupInfo   `json:"groupInfo,omitempty"`
 	Contacts         []SharedContact `json:"contacts,omitempty"`
-	// Polls, payments, pins and admin deletes are ignored for now.
+	Payment         *Payment        `json:"payment,omitempty"`
+	PollCreate      *PollCreate    `json:"pollCreate,omitempty"`
+	PollVote        *PollVote      `json:"pollVote,omitempty"`
+	PollTerminate   *PollTerminate `json:"pollTerminate,omitempty"`
+	PinMessage      *PinMessage    `json:"pinMessage,omitempty"`
+	UnpinMessage    *UnpinMessage  `json:"unpinMessage,omitempty"`
+	AdminDelete     *AdminDelete   `json:"adminDelete,omitempty"`
 }
 
 // EditMessage edits the message identified by TargetSentTimestamp
@@ -185,6 +191,57 @@ type Sticker struct {
 type RemoteDelete struct {
 	TargetTimestamp int64 `json:"targetTimestamp"`
 	Timestamp       int64 `json:"timestamp,omitempty"`
+}
+
+// Payment is a payment note (receipt bytes are not decoded).
+type Payment struct {
+	Note    string `json:"note,omitempty"`
+	Receipt string `json:"receipt,omitempty"`
+}
+
+// PollCreate creates a poll with a question and options.
+type PollCreate struct {
+	Question      string   `json:"question,omitempty"`
+	AllowMultiple bool     `json:"allowMultiple,omitempty"`
+	Options       []string `json:"options,omitempty"`
+}
+
+// PollVote is a vote on a poll message; it is an action on the
+// poll, not a new message.
+type PollVote struct {
+	Author             string `json:"author,omitempty"`
+	AuthorNumber      string `json:"authorNumber,omitempty"`
+	AuthorUUID        string `json:"authorUuid,omitempty"`
+	TargetSentTimestamp int64  `json:"targetSentTimestamp"`
+	OptionIndexes     []int  `json:"optionIndexes,omitempty"`
+	VoteCount         int    `json:"voteCount,omitempty"`
+}
+
+// PollTerminate ends a poll message.
+type PollTerminate struct {
+	TargetSentTimestamp int64 `json:"targetSentTimestamp"`
+}
+
+// PinMessage pins a message (metadata only; no bubble).
+type PinMessage struct {
+	TargetAuthorUUID    string `json:"targetAuthorUuid,omitempty"`
+	TargetSentTimestamp int64  `json:"targetSentTimestamp"`
+	PinDurationSeconds  int64  `json:"pinDurationSeconds,omitempty"`
+}
+
+// UnpinMessage unpins a message (metadata only; no bubble).
+type UnpinMessage struct {
+	TargetAuthorUUID    string `json:"targetAuthorUuid,omitempty"`
+	TargetSentTimestamp int64  `json:"targetSentTimestamp"`
+}
+
+// AdminDelete deletes another member's message (group admin).
+type AdminDelete struct {
+	TargetAuthor       string `json:"targetAuthor,omitempty"`
+	TargetAuthorNumber string `json:"targetAuthorNumber,omitempty"`
+	TargetAuthorUUID   string `json:"targetAuthorUuid,omitempty"`
+	TargetTimestamp    int64  `json:"targetTimestamp,omitempty"`
+	TargetSentTimestamp int64  `json:"targetSentTimestamp,omitempty"`
 }
 
 // SharedContact is a contact shared in a message; only the

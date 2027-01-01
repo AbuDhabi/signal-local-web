@@ -198,6 +198,39 @@ func TestApplyPlaceholders(t *testing.T) {
 	}
 }
 
+func TestApplyPollPaymentAdminDelete(t *testing.T) {
+	s, _ := New("")
+	// Poll creation: placeholder with the question, never dropped.
+	res, _ := s.ApplyEnvelope(signal.Envelope{SourceUUID: aliceUUID, Timestamp: 100, DataMessage: &signal.DataMessage{
+		Timestamp: 100, PollCreate: &signal.PollCreate{Question: "Lunch?", Options: []string{"pizza", "salad"}},
+	}}, ownUUID)
+	if !res.Changed || s.MessagesFor(aliceUUID)[0].Text != "Poll: Lunch?" {
+		t.Fatalf("poll placeholder: %+v", res)
+	}
+	// Payment: placeholder.
+	res, _ = s.ApplyEnvelope(signal.Envelope{SourceUUID: aliceUUID, Timestamp: 101, DataMessage: &signal.DataMessage{
+		Timestamp: 101, Payment: &signal.Payment{Note: "dinner"},
+	}}, ownUUID)
+	if !res.Changed || s.MessagesFor(aliceUUID)[1].Text != "Payment" {
+		t.Fatalf("payment placeholder: %+v", res)
+	}
+	// A vote on the poll is an action, not a new bubble.
+	res, _ = s.ApplyEnvelope(signal.Envelope{SourceUUID: bobUUID, Timestamp: 102, DataMessage: &signal.DataMessage{
+		Timestamp: 102, PollVote: &signal.PollVote{AuthorUUID: aliceUUID, TargetSentTimestamp: 100},
+	}}, ownUUID)
+	if res.Changed || len(s.MessagesFor(bobUUID)) != 0 {
+		t.Fatalf("poll vote must not create a bubble: %+v", res)
+	}
+	// Admin delete removes someone else's message.
+	s.ApplyEnvelope(incomingDM(aliceUUID, 200, "to delete"), ownUUID)
+	res, _ = s.ApplyEnvelope(signal.Envelope{SourceUUID: bobUUID, Timestamp: 300, DataMessage: &signal.DataMessage{
+		Timestamp: 300, AdminDelete: &signal.AdminDelete{TargetAuthorUUID: aliceUUID, TargetTimestamp: 200},
+	}}, ownUUID)
+	if !res.Changed || !s.MessagesFor(aliceUUID)[2].Deleted {
+		t.Fatalf("admin delete should mark deleted: %+v", res)
+	}
+}
+
 func TestApplyFormattingRanges(t *testing.T) {
 	s, _ := New("")
 	env := signal.Envelope{SourceUUID: aliceUUID, Timestamp: 100, DataMessage: &signal.DataMessage{
