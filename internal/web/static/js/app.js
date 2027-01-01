@@ -119,6 +119,29 @@ bindNewChat(selectChat);
 
 // Keep the daemon banner current without disturbing the chat.
 window.addEventListener("focus", markReadIfFocused);
+
+// Keyboard (roadmap 5.8): Escape closes panels, Ctrl/Cmd+K
+// focuses search, "/" focuses the chat filter.
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeDetails();
+    const settings = el("settings-panel");
+    if (settings) settings.classList.add("hidden");
+    const panel = el("new-chat-panel");
+    if (panel) panel.classList.add("hidden");
+    return;
+  }
+  const typing = document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    const search = el("global-search");
+    if (search) search.focus();
+  } else if (e.key === "/" && !typing) {
+    e.preventDefault();
+    const filter = el("chat-filter");
+    if (filter) filter.focus();
+  }
+});
 setInterval(loadStatus, 15000);
 
 loadStatus();

@@ -95,6 +95,13 @@ export function renderConversations() {
     });
     li.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && selectChatFn) selectChatFn(c.chat_id);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const rows = Array.from(list.querySelectorAll(".chat-row"));
+        const idx = rows.indexOf(li);
+        const next = rows[idx + (e.key === "ArrowDown" ? 1 : -1)];
+        if (next) next.focus();
+      }
     });
     list.appendChild(li);
   }
