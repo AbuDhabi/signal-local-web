@@ -31,7 +31,7 @@ hides many of them, because it answers differently from the real one.
 
 Do this first. Otherwise the tests keep passing while the real thing fails.
 
-- [ ] **A1. Real answer shapes in `cmd/fakedaemon`.**
+- [x] **A1. Real answer shapes in `cmd/fakedaemon`.**
   - `getUserStatus` returns a **list**:
     `[{"recipient":"+1…","number":"+1…","uuid":"…","isRegistered":true}]`.
     For an unknown number, `uuid` is `null` and `isRegistered` is `false`.
@@ -53,7 +53,7 @@ Do this first. Otherwise the tests keep passing while the real thing fails.
 
   *Done when:* the fake daemon's tests cover each of these.
 
-- [ ] **A2. Faults on demand.** Add a small endpoint to the fake daemon that
+- [x] **A2. Faults on demand.** Add a small endpoint to the fake daemon that
   sets a delay for `send`, and makes a chosen method fail. Several steps below
   need it. Describe it in the README.
 
