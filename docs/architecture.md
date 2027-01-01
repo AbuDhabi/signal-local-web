@@ -74,6 +74,7 @@
   over the API, and the UI refreshes only that chat (full refresh
   on reconnect).
 - **Frontend is ES modules** (`static/js/`): api, state, chatlist,
-  messages, composer, setup, newchat, app — no build step. The UI is
-  a full-height two-pane layout (320 px chat list, message view with
-  composer), with CSS-variable light/dark themes.
+  messages, composer, setup, newchat, details, chatflags, search,
+  settings, app — no build step. The UI is a full-height two-pane
+  layout (320 px chat list, message view with composer), with
+  CSS-variable light/dark themes.

@@ -172,15 +172,17 @@ internal/signal/        signal-cli daemon (JSON-RPC/SSE) + CLI register/verify
 internal/store/         in-memory + JSON-file message store
 internal/web/           HTTP API, SSE, embedded UI (static/index.html,
                         styles.css, and js/*.js ES modules: api, state,
-                        chatlist, messages, composer, setup, newchat, app)
+                        chatlist, messages, composer, setup, newchat,
+                        details, chatflags, search, settings, app)
 docs/                   architecture, signal-cli setup, security
 ```
 
-## Limitations (v0.1)
+## Limitations
 
-- Text messages only so far: media, reactions, typing indicators and
-  richer UI are next (see ROADMAP.md). Group chats and messages sent
-  from the phone are already stored in the right chat.
+- No voice/video calls, stories, sticker-pack management, payment
+  sending, or history import; polls, payments and calls are shown as
+  placeholders. Group chats and messages sent from the phone are
+  stored in the right chat.
 - Incoming messages arrive via the daemon's SSE feed, so a running
   daemon is required (`"start_daemon": true` starts one).
 - No multi-user / remote access by design. See [docs/security.md](docs/security.md).
