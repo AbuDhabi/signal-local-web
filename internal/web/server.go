@@ -93,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/avatar", s.handleAvatar)
 	mux.HandleFunc("/api/chat-details", s.handleChatDetails)
 	mux.HandleFunc("/api/block", s.handleBlock)
+	mux.HandleFunc("/api/group", s.handleGroup)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -1121,6 +1122,74 @@ func (s *Server) handleBlock(w http.ResponseWriter, r *http.Request) {
 	}
 	s.loadContactsGroups(r.Context())
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// handleGroup manages groups (roadmap 5.5): create, rename,
+// add members, leave. Test only on a test group the user made.
+func (s *Server) handleGroup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		Action   string   `json:"action"` // create | rename | add | leave
+		GroupID  string   `json:"group_id,omitempty"`
+		Name     string   `json:"name,omitempty"`
+		Members  []string `json:"members,omitempty"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	switch req.Action {
+	case "create":
+		if req.Name == "" || len(req.Members) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "create needs a name and members"})
+			return
+		}
+		id, err := s.client.UpdateGroup(r.Context(), "", req.Name, req.Members)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		s.loadContactsGroups(r.Context())
+		writeJSON(w, http.StatusOK, map[string]string{"chat_id": signal.GroupChatID(id)})
+	case "rename":
+		if req.GroupID == "" || req.Name == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "rename needs group_id and name"})
+			return
+		}
+		if _, err := s.client.UpdateGroup(r.Context(), req.GroupID, req.Name, nil); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		s.loadContactsGroups(r.Context())
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	case "add":
+		if req.GroupID == "" || len(req.Members) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "add needs group_id and members"})
+			return
+		}
+		if _, err := s.client.UpdateGroup(r.Context(), req.GroupID, "", req.Members); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		s.loadContactsGroups(r.Context())
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	case "leave":
+		if req.GroupID == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "leave needs group_id"})
+			return
+		}
+		if err := s.client.QuitGroup(r.Context(), req.GroupID); err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+		s.loadContactsGroups(r.Context())
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown action"})
+	}
 }
 
 func parseInt(raw string) (int64, error) {

@@ -311,6 +311,44 @@ func (d *DaemonClient) Block(ctx context.Context, chatID string, blocked bool) e
 	return err
 }
 
+// UpdateGroup renames a group or adds members; with no groupId
+// it creates a new group (roadmap 5.5) and returns its id.
+func (d *DaemonClient) UpdateGroup(ctx context.Context, groupID, name string, members []string) (string, error) {
+	params := map[string]any{}
+	if groupID != "" {
+		params["groupId"] = groupID
+	}
+	if name != "" {
+		params["name"] = name
+	}
+	if len(members) > 0 {
+		params["member"] = members
+	}
+	raw, err := d.call(ctx, "updateGroup", params)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		GroupID string `json:"groupId"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return groupID, nil
+	}
+	if res.GroupID != "" {
+		return res.GroupID, nil
+	}
+	return groupID, nil
+}
+
+// QuitGroup leaves a group (roadmap 5.5).
+func (d *DaemonClient) QuitGroup(ctx context.Context, groupID string) error {
+	if groupID == "" {
+		return fmt.Errorf("group id must not be empty")
+	}
+	_, err := d.call(ctx, "quitGroup", map[string]any{"groupId": groupID})
+	return err
+}
+
 // GetUserStatus looks up a phone number's UUID and registration
 // state via the daemon's `getUserStatus`.
 func (d *DaemonClient) GetUserStatus(ctx context.Context, number string) (UserStatus, error) {

@@ -40,6 +40,22 @@ export function bindNewChat(selectChat) {
     panel.classList.toggle("hidden");
     if (!panel.classList.contains("hidden")) loadContacts();
   });
+  const createBtn = el("create-group-btn");
+  if (createBtn) {
+    createBtn.addEventListener("click", async () => {
+      const name = window.prompt("Group name");
+      if (!name || !name.trim()) return;
+      const memberInput = window.prompt("Member UUIDs, comma-separated (use the contact list above)");
+      const members = (memberInput || "").split(",").map((s) => s.trim()).filter(Boolean);
+      if (!members.length) return;
+      try {
+        const data = await (await api("/api/group", { method: "POST", body: JSON.stringify({ action: "create", name: name.trim(), members }) })).json();
+        if (data.chat_id) selectChat(data.chat_id);
+      } catch (err) {
+        setResult("new-chat-result", "Error: " + err.message, false);
+      }
+    });
+  }
   search.addEventListener("input", renderList);
   if (lookupBtn) {
     lookupBtn.addEventListener("click", async () => {

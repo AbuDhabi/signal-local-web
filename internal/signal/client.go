@@ -41,6 +41,10 @@ type Client interface {
 	GetAvatar(ctx context.Context, chatID string) ([]byte, error)
 	// Block sets or clears a block on a chat.
 	Block(ctx context.Context, chatID string, blocked bool) error
+	// UpdateGroup renames/adds members (no groupId creates one).
+	UpdateGroup(ctx context.Context, groupID, name string, members []string) (string, error)
+	// QuitGroup leaves a group.
+	QuitGroup(ctx context.Context, groupID string) error
 	Devices(ctx context.Context) ([]Device, error)
 	Register(ctx context.Context, number, captcha string) error
 	Verify(ctx context.Context, pin string) error
@@ -177,6 +181,12 @@ func (c *ClientImpl) GetAvatar(ctx context.Context, chatID string) ([]byte, erro
 }
 func (c *ClientImpl) Block(ctx context.Context, chatID string, blocked bool) error {
 	return c.rpc.Block(ctx, chatID, blocked)
+}
+func (c *ClientImpl) UpdateGroup(ctx context.Context, groupID, name string, members []string) (string, error) {
+	return c.rpc.UpdateGroup(ctx, groupID, name, members)
+}
+func (c *ClientImpl) QuitGroup(ctx context.Context, groupID string) error {
+	return c.rpc.QuitGroup(ctx, groupID)
 }
 func (c *ClientImpl) Devices(ctx context.Context) ([]Device, error) {
 	return c.rpc.Devices(ctx)

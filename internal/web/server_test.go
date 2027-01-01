@@ -59,6 +59,16 @@ func (f *fakeClient) Groups(_ context.Context) ([]signal.Group, error) {
 	return []signal.Group{{ID: "g1", Name: "Fake Group"}}, nil
 }
 func (f *fakeClient) SendSyncRequest(_ context.Context) error { return nil }
+func (f *fakeClient) UpdateGroup(_ context.Context, groupID, name string, members []string) (string, error) {
+	if groupID == "" {
+		return "newgroup", nil
+	}
+	return groupID, nil
+}
+func (f *fakeClient) QuitGroup(_ context.Context, groupID string) error {
+	f.sent = append(f.sent, signal.Message{ChatID: groupID, Text: "quit"})
+	return nil
+}
 func (f *fakeClient) Block(_ context.Context, chatID string, blocked bool) error {
 	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: "block:" + fmt.Sprint(blocked)})
 	return nil

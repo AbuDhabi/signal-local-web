@@ -29,6 +29,33 @@ export async function openDetails(chatID) {
     add("About", d.about);
     add("Description", d.description);
     if (d.is_blocked) add("Blocked", "yes");
+    if (d.type === "group") {
+      const groupID = chatID.slice("group:".length);
+      const rename = document.createElement("button");
+      rename.type = "button";
+      rename.textContent = "Rename group";
+      rename.setAttribute("aria-label", "Rename group");
+      rename.addEventListener("click", async () => {
+        const name = window.prompt("New group name", d.name || "");
+        if (!name || !name.trim()) return;
+        try {
+          await api("/api/group", { method: "POST", body: JSON.stringify({ action: "rename", group_id: groupID, name: name.trim() }) });
+          openDetails(chatID);
+        } catch (e) { /* rename failed */ }
+      });
+      const leave = document.createElement("button");
+      leave.type = "button";
+      leave.textContent = "Leave group";
+      leave.setAttribute("aria-label", "Leave group");
+      leave.addEventListener("click", async () => {
+        if (!window.confirm("Leave this group?")) return;
+        try {
+          await api("/api/group", { method: "POST", body: JSON.stringify({ action: "leave", group_id: groupID }) });
+          closeDetails();
+        } catch (e) { /* leave failed */ }
+      });
+      body.append(rename, leave);
+    }
     if (d.members && d.members.length) {
       const h = document.createElement("h4");
       h.textContent = "Members";
