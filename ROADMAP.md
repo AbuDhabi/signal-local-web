@@ -4,9 +4,13 @@ This is a work plan for a coding agent. Goal: a local web UI that covers the
 basic features and rough feel of Signal Desktop. Work through the steps in
 order. One step = one small, working, committed change.
 
-What works today: linking a device by QR code, starting the signal-cli daemon,
-sending a text to a phone number, showing plain incoming texts. Everything
-else is missing or rough.
+**Status: all phases are implemented, but a review found serious problems. The
+current work is in [FIXES.md](FIXES.md).** This file stays as the reference for
+the rules (section 1) and signal-cli facts (section 2).
+
+When this plan was written, linking a device by QR code, starting the signal-cli
+daemon, sending a text to a phone number and showing plain incoming texts
+worked. Everything else was missing or rough.
 
 ---
 
@@ -101,7 +105,12 @@ Useful `dataMessage` fields: `timestamp`, `message`, `groupInfo.groupId`,
 quoted timestamp, `authorUuid`, `text`), `reaction` (`emoji`,
 `targetAuthorUuid`, `targetSentTimestamp`, `isRemove`),
 `remoteDelete.targetTimestamp`, `mentions[]` (`uuid`, `start`, `length`),
-`textStyles[]` (`style`, `start`, `length`), `previews[]`, `sticker`.
+`textStyles[]` (`style`, `start`, `length`), `previews[]`, `sticker`. Style
+names are in capitals: `BOLD`, `ITALIC`, `STRIKETHROUGH`, `MONOSPACE`,
+`SPOILER`.
+
+Calls arrive as an envelope with `callMessage`, several per call. Only the one
+with `offerMessage` (`type`: `AUDIO_CALL` or `VIDEO_CALL`) starts a call.
 
 ### Calls
 
@@ -115,11 +124,11 @@ or `noteToSelf: true`.
 | `remoteDelete` | `targetTimestamp` |
 | `sendReceipt` | `recipient` (one string, the message's author), `targetTimestamp: […]`, `type: "read"` |
 | `sendTyping` | `stop: true` to stop. No `noteToSelf` |
-| `listContacts` | `allRecipients: true` to include people known only from groups |
+| `listContacts` | `allRecipients: true` to include people known only from groups. `messageExpirationTime` is the chat's disappearing timer; `listGroups` has it too |
 | `listGroups` | none |
-| `getUserStatus` | `recipient: ["+…"]`; returns `uuid`, `isRegistered` |
+| `getUserStatus` | `recipient: ["+…"]`; returns a **list** of `{recipient, number, uuid, isRegistered}`. Asks Signal's servers and is rate limited, so remember the answer |
 | `getAttachment` | `id`, plus `recipient` or `groupId`; returns `{data: "<base64>"}` |
-| `getAvatar` | one of `contact`, `profile`, `groupId`; returns `{data}`, or an error if there is none |
+| `getAvatar` | one of `contact`, `profile`, `groupId`; returns `{data}`, or the error "Could not find avatar". Most people only have a `profile` one |
 | `sendSyncRequest` | none; asks the phone for contacts and groups |
 
 ### Things that catch people out
@@ -130,12 +139,16 @@ or `noteToSelf: true`.
 - `send` accepts a `timestamp` chosen by us (not combined with
   `editTimestamp`). It must be strictly in the past, so use "now" minus a few
   milliseconds, and never the same value twice. This way the message id is
-  known before sending.
+  known before sending. An edit gets its timestamp from the daemon: read it from
+  the `send` result.
 - The daemon does not echo back what we send ourselves. Store it on send.
 - `mentions` and `textStyles` positions count UTF-16 units, which is what
   JavaScript string indexes use. Apply them in the browser, not in Go.
 - The Flatpak can read files under the home folder but not `/tmp`. Send
-  attachments as `data:<type>;filename=<name>;base64,<data>`.
+  attachments as `data:<type>;filename=<name>;base64,<data>`, with the name
+  URL-escaped. An unescaped comma corrupts the file.
+- `send` applies the chat's disappearing timer by itself.
+- On the command line, `--captcha` comes after `register`.
 - A linked device gets no old messages. History starts when it was linked.
 
 ---
