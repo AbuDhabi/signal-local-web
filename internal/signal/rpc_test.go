@@ -178,7 +178,7 @@ func TestSendReceiptParams(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/rpc", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Method string `json:"method"`
+			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {

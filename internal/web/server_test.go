@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
-	"time"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AbuDhabi/signal-local-web/internal/config"
 	"github.com/AbuDhabi/signal-local-web/internal/signal"
@@ -27,9 +27,9 @@ type fakeClient struct {
 }
 
 type fakeReceipt struct {
-	Recipient string
+	Recipient  string
 	Timestamps []int64
-	Type      string
+	Type       string
 }
 
 func (f *fakeClient) Available() bool { return true }
@@ -270,7 +270,7 @@ func TestMessagesPaginationAndChatState(t *testing.T) {
 	}
 	// before= the message's timestamp excludes it.
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/api/messages?chat_id=22222222-2222-2222-2222-222222222222&before=" + strings.TrimSpace(fmt.Sprint(msgs[0].Timestamp)), nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/messages?chat_id=22222222-2222-2222-2222-222222222222&before="+strings.TrimSpace(fmt.Sprint(msgs[0].Timestamp)), nil)
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Host = "127.0.0.1:8080"
 	h.ServeHTTP(rec, req)
@@ -402,7 +402,7 @@ func TestAttachmentInlineVsDownload(t *testing.T) {
 	h := New(cfg, &fakeClient{}, st).Handler()
 	get := func(q string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/attachment?message_id=22222222-2222-2222-2222-222222222222:1&index=" + q, nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/attachment?message_id=22222222-2222-2222-2222-222222222222:1&index="+q, nil)
 		req.RemoteAddr = "127.0.0.1:1234"
 		req.Host = "127.0.0.1:8080"
 		h.ServeHTTP(rec, req)
@@ -448,7 +448,7 @@ func TestUploadThenSendAttachment(t *testing.T) {
 		t.Fatalf("upload response: %+v %v", up, err)
 	}
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(`{"chat_id":"22222222-2222-2222-2222-222222222222","attachments":["` + up.Filename + `"]}`))
+	req = httptest.NewRequest(http.MethodPost, "/api/send", strings.NewReader(`{"chat_id":"22222222-2222-2222-2222-222222222222","attachments":["`+up.Filename+`"]}`))
 	req.RemoteAddr = "127.0.0.1:1234"
 	req.Host = "127.0.0.1:8080"
 	req.Header.Set("Content-Type", "application/json")
@@ -480,14 +480,14 @@ func TestEditAndDelete(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		return rec
 	}
-	if rec := post("/api/edit", `{"chat_id":"22222222-2222-2222-2222-222222222222","timestamp":` + fmt.Sprint(now) + `,"text":"edited"}`); rec.Code != http.StatusOK {
+	if rec := post("/api/edit", `{"chat_id":"22222222-2222-2222-2222-222222222222","timestamp":`+fmt.Sprint(now)+`,"text":"edited"}`); rec.Code != http.StatusOK {
 		t.Fatalf("edit: %d %s", rec.Code, rec.Body.String())
 	}
 	msgs := st.MessagesFor("22222222-2222-2222-2222-222222222222")
 	if len(msgs) != 1 || msgs[0].Text != "edited" || len(msgs[0].EditTimestamps) != 1 {
 		t.Fatalf("edit not applied: %+v", msgs)
 	}
-	if rec := post("/api/delete", `{"chat_id":"22222222-2222-2222-2222-222222222222","timestamp":` + fmt.Sprint(now) + `,"scope":"everyone"}`); rec.Code != http.StatusOK {
+	if rec := post("/api/delete", `{"chat_id":"22222222-2222-2222-2222-222222222222","timestamp":`+fmt.Sprint(now)+`,"scope":"everyone"}`); rec.Code != http.StatusOK {
 		t.Fatalf("delete everyone: %d %s", rec.Code, rec.Body.String())
 	}
 	if !st.MessagesFor("22222222-2222-2222-2222-222222222222")[0].Deleted {
@@ -495,7 +495,7 @@ func TestEditAndDelete(t *testing.T) {
 	}
 	// Delete-for-me removes locally.
 	st.Add([]signal.Message{{ChatID: "22222222-2222-2222-2222-222222222222", Author: "11111111-1111-1111-1111-111111111111", Text: "bye", Timestamp: now + 1, Direction: "outgoing", Status: "sent"}})
-	if rec := post("/api/delete", `{"chat_id":"22222222-2222-2222-2222-222222222222","timestamp":` + fmt.Sprint(now+1) + `,"scope":"me"}`); rec.Code != http.StatusOK {
+	if rec := post("/api/delete", `{"chat_id":"22222222-2222-2222-2222-222222222222","timestamp":`+fmt.Sprint(now+1)+`,"scope":"me"}`); rec.Code != http.StatusOK {
 		t.Fatalf("delete me: %d %s", rec.Code, rec.Body.String())
 	}
 	if len(st.MessagesFor("22222222-2222-2222-2222-222222222222")) != 1 {
@@ -507,7 +507,7 @@ func TestAvatarCached(t *testing.T) {
 	h := setup(t)
 	get := func(id string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/avatar?chat_id=" + id, nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/avatar?chat_id="+id, nil)
 		req.RemoteAddr = "127.0.0.1:1234"
 		req.Host = "127.0.0.1:8080"
 		h.ServeHTTP(rec, req)
@@ -526,7 +526,7 @@ func TestChatDetails(t *testing.T) {
 	h := setup(t)
 	get := func(id string) map[string]any {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/chat-details?chat_id=" + id, nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/chat-details?chat_id="+id, nil)
 		req.RemoteAddr = "127.0.0.1:1234"
 		req.Host = "127.0.0.1:8080"
 		h.ServeHTTP(rec, req)

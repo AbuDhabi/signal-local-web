@@ -40,11 +40,11 @@ func NewDaemonClient(rpcAddr string, timeout time.Duration) *DaemonClient {
 
 // SendRequest is one outgoing message.
 type SendRequest struct {
-	Text         string
-	Timestamp    int64 // chosen send timestamp (strictly in the past)
-	Attachments  []string // data URIs: data:<type>;filename=<name>;base64,...
-	Quote        *Quote // quoteTimestamp / quoteAuthor / quoteMessage
-	EditTimestamp int64 // edit the message with this latest-version timestamp
+	Text          string
+	Timestamp     int64    // chosen send timestamp (strictly in the past)
+	Attachments   []string // data URIs: data:<type>;filename=<name>;base64,...
+	Quote         *Quote   // quoteTimestamp / quoteAuthor / quoteMessage
+	EditTimestamp int64    // edit the message with this latest-version timestamp
 }
 
 func (d *DaemonClient) SendMessage(ctx context.Context, chatID, ownUUID string, req SendRequest) error {
@@ -541,4 +541,3 @@ func (d *DaemonClient) streamEvents(ctx context.Context, lastEventID string, han
 		}
 	}
 }
-

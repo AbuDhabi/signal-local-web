@@ -251,20 +251,20 @@ func (s *Store) applyDataMessage(dm *signal.DataMessage, author, chatID, directi
 		text = "Payment"
 	}
 	m := signal.Message{
-		ID:             signal.MessageID(author, dm.Timestamp),
-		ChatID:        chatID,
-		Author:        author,
-		Text:          text,
-		Sticker:       dm.Sticker,
-		Timestamp:     dm.Timestamp,
-		Direction:     direction,
-		Status:        "received",
-		Quote:         dm.Quote,
-		Attachments:   dm.Attachments,
+		ID:               signal.MessageID(author, dm.Timestamp),
+		ChatID:           chatID,
+		Author:           author,
+		Text:             text,
+		Sticker:          dm.Sticker,
+		Timestamp:        dm.Timestamp,
+		Direction:        direction,
+		Status:           "received",
+		Quote:            dm.Quote,
+		Attachments:      dm.Attachments,
 		ExpiresInSeconds: dm.ExpiresInSeconds,
-		ViewOnce:      dm.ViewOnce,
-		Mentions:      dm.Mentions,
-		TextStyles:    dm.TextStyles,
+		ViewOnce:         dm.ViewOnce,
+		Mentions:         dm.Mentions,
+		TextStyles:       dm.TextStyles,
 	}
 	if direction == "outgoing" {
 		m.Status = "sent"

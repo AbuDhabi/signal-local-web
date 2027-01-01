@@ -447,7 +447,7 @@ window, the structure is recognisably the same.
 
 ## Part H: housekeeping
 
-- [ ] **H1.** Run `gofmt -w` on all Go files as one separate commit, and make
+- [x] **H1.** Run `gofmt -w` on all Go files as one separate commit, and make
   `make check` fail when a file is not formatted.
 - [ ] **H2.** Run `go test -race ./...` and fix what it reports. Look at the
   fields shared between goroutines without a lock: the account in the config and

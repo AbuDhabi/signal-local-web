@@ -1,4 +1,4 @@
-.PHONY: build build-fake run test vet check clean
+.PHONY: build build-fake run test vet fmt-check check clean
 
 build:
 	go build -o bin/signal-local-web ./cmd/server
@@ -15,7 +15,10 @@ test:
 vet:
 	go vet ./...
 
-check: vet test build build-fake
+fmt-check:
+	@files="$$(gofmt -l cmd internal)"; if [ -n "$$files" ]; then echo "not formatted (run gofmt -w cmd internal):"; echo "$$files"; exit 1; fi
+
+check: fmt-check vet test build build-fake
 
 clean:
 	rm -rf bin data

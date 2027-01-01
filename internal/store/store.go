@@ -15,12 +15,12 @@ import (
 // ChatState is per-chat local state (roadmap 2.3): last read
 // timestamp, muted/pinned/archived flags and an unsent draft.
 type ChatState struct {
-	ChatID    string `json:"chat_id"`
-	LastRead  int64  `json:"last_read,omitempty"`
-	Muted     bool   `json:"muted,omitempty"`
-	Pinned    bool   `json:"pinned,omitempty"`
-	Archived  bool   `json:"archived,omitempty"`
-	Draft     string `json:"draft,omitempty"`
+	ChatID   string `json:"chat_id"`
+	LastRead int64  `json:"last_read,omitempty"`
+	Muted    bool   `json:"muted,omitempty"`
+	Pinned   bool   `json:"pinned,omitempty"`
+	Archived bool   `json:"archived,omitempty"`
+	Draft    string `json:"draft,omitempty"`
 	// ExpiresInSeconds is the chat's disappearing-messages setting
 	// (set by an expiration-update envelope, roadmap 4.9).
 	ExpiresInSeconds int `json:"expires_in_seconds,omitempty"`
@@ -30,7 +30,7 @@ type ChatState struct {
 // state. The old bare-array format is not migrated — it is
 // renamed to "<path>.bak" and a fresh state is started.
 type fileState struct {
-	Messages []signal.Message      `json:"messages,omitempty"`
+	Messages []signal.Message     `json:"messages,omitempty"`
 	Chats    map[string]ChatState `json:"chats,omitempty"`
 }
 

@@ -123,7 +123,7 @@ func TestApplyEdits(t *testing.T) {
 	res, _ = s.ApplyEnvelope(signal.Envelope{SourceUUID: ownUUID, Timestamp: 500, SyncMessage: &signal.SyncMessage{
 		SentMessage: &signal.SentMessage{
 			DestinationUUID: aliceUUID,
-			EditMessage: &signal.EditMessage{TargetSentTimestamp: 400, DataMessage: &signal.DataMessage{Timestamp: 500, Message: "mine edited"}},
+			EditMessage:     &signal.EditMessage{TargetSentTimestamp: 400, DataMessage: &signal.DataMessage{Timestamp: 500, Message: "mine edited"}},
 		},
 	}}, ownUUID)
 	if !res.Changed {

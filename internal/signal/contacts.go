@@ -6,21 +6,21 @@ import "strings"
 // (JsonContact in signal-cli), limited to the fields the
 // UI needs.
 type Contact struct {
-	Number     string `json:"number,omitempty"`
-	UUID       string `json:"uuid,omitempty"`
-	Name       string `json:"name,omitempty"`
-	NickName   string `json:"nickName,omitempty"`
+	Number     string   `json:"number,omitempty"`
+	UUID       string   `json:"uuid,omitempty"`
+	Name       string   `json:"name,omitempty"`
+	NickName   string   `json:"nickName,omitempty"`
 	Profile    *Profile `json:"profile,omitempty"`
-	IsBlocked  bool   `json:"isBlocked,omitempty"`
-	IsArchived bool   `json:"isArchived,omitempty"`
+	IsBlocked  bool     `json:"isBlocked,omitempty"`
+	IsArchived bool     `json:"isArchived,omitempty"`
 }
 
 // Profile is a contact's profile (JsonContact.Profile).
 type Profile struct {
-	GivenName string `json:"givenName,omitempty"`
+	GivenName  string `json:"givenName,omitempty"`
 	FamilyName string `json:"familyName,omitempty"`
-	About     string `json:"about,omitempty"`
-	HasAvatar bool   `json:"hasAvatar,omitempty"`
+	About      string `json:"about,omitempty"`
+	HasAvatar  bool   `json:"hasAvatar,omitempty"`
 }
 
 // DisplayName picks the name to show: nickname, contact name,
@@ -46,12 +46,12 @@ func DisplayName(c Contact) string {
 // Group mirrors the daemon's `listGroups` result, limited to
 // the fields the UI needs.
 type Group struct {
-	ID          string `json:"id"`
-	Name        string `json:"name,omitempty"`
-	Description string `json:"description,omitempty"`
-	IsMember    bool   `json:"isMember"`
-	IsBlocked   bool   `json:"isBlocked,omitempty"`
-	Members     []GroupMember `json:"members,omitempty"`
+	ID          string               `json:"id"`
+	Name        string               `json:"name,omitempty"`
+	Description string               `json:"description,omitempty"`
+	IsMember    bool                 `json:"isMember"`
+	IsBlocked   bool                 `json:"isBlocked,omitempty"`
+	Members     []GroupMember        `json:"members,omitempty"`
 	Admins      []GroupMemberAddress `json:"admins,omitempty"`
 }
 

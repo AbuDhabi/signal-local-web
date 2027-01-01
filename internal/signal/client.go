@@ -95,8 +95,8 @@ type ClientImpl struct {
 	daemonState  string
 	daemonDetail string
 
-	ownMu        sync.Mutex
-	ownUUID      string
+	ownMu   sync.Mutex
+	ownUUID string
 
 	linkMu       sync.Mutex
 	linkCmd      *exec.Cmd

@@ -14,31 +14,31 @@ import "fmt"
 // for incoming messages and "sending"/"sent"/"delivered"/"read"/
 // "failed" for outgoing ones (never goes backwards).
 type Message struct {
-	ID             string `json:"id"`
-	ChatID        string `json:"chat_id"`
-	Author        string `json:"author"`
-	Text          string `json:"text"`
-	Timestamp     int64  `json:"timestamp"`
+	ID        string `json:"id"`
+	ChatID    string `json:"chat_id"`
+	Author    string `json:"author"`
+	Text      string `json:"text"`
+	Timestamp int64  `json:"timestamp"`
 	// Direction is "incoming" or "outgoing".
-	Direction     string `json:"direction"`
-	Status        string `json:"status,omitempty"`
-	Quote         *Quote `json:"quote,omitempty"`
-	Attachments   []Attachment `json:"attachments,omitempty"`
-	Reactions     []ReactionEntry `json:"reactions,omitempty"`
+	Direction   string          `json:"direction"`
+	Status      string          `json:"status,omitempty"`
+	Quote       *Quote          `json:"quote,omitempty"`
+	Attachments []Attachment    `json:"attachments,omitempty"`
+	Reactions   []ReactionEntry `json:"reactions,omitempty"`
 	// EditTimestamps lists every edit version's timestamp (the
 	// message's original timestamp plus each edit's). Lookups by
 	// timestamp match the original or any edit timestamp.
-	EditTimestamps []int64 `json:"edit_timestamps,omitempty"`
-	Deleted       bool    `json:"deleted,omitempty"`
-	ExpiresInSeconds int `json:"expires_in_seconds,omitempty"`
-	ViewOnce      bool    `json:"view_once,omitempty"`
+	EditTimestamps   []int64 `json:"edit_timestamps,omitempty"`
+	Deleted          bool    `json:"deleted,omitempty"`
+	ExpiresInSeconds int     `json:"expires_in_seconds,omitempty"`
+	ViewOnce         bool    `json:"view_once,omitempty"`
 	// Mentions and TextStyles are UTF-16 ranges applied by the
 	// frontend (roadmap 4.10).
 	Mentions   []Mention   `json:"mentions,omitempty"`
 	TextStyles []TextStyle `json:"text_styles,omitempty"`
 	// Sticker, when present, renders as a "Sticker" placeholder
 	// (roadmap 4.11).
-	Sticker    *Sticker `json:"sticker,omitempty"`
+	Sticker *Sticker `json:"sticker,omitempty"`
 }
 
 // ReactionEntry is one active reaction on a stored message.

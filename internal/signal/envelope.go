@@ -16,11 +16,11 @@ type Envelope struct {
 	SourceName   string `json:"sourceName,omitempty"`
 	Timestamp    int64  `json:"timestamp"`
 
-	DataMessage  *DataMessage `json:"dataMessage,omitempty"`
-	EditMessage  *EditMessage `json:"editMessage,omitempty"`
-	SyncMessage  *SyncMessage `json:"syncMessage,omitempty"`
-	Receipt      *Receipt     `json:"receiptMessage,omitempty"`
-	Typing       *Typing      `json:"typingMessage,omitempty"`
+	DataMessage *DataMessage `json:"dataMessage,omitempty"`
+	EditMessage *EditMessage `json:"editMessage,omitempty"`
+	SyncMessage *SyncMessage `json:"syncMessage,omitempty"`
+	Receipt     *Receipt     `json:"receiptMessage,omitempty"`
+	Typing      *Typing      `json:"typingMessage,omitempty"`
 	// storyMessage / callMessage are not handled yet; kept as raw
 	// so they are never mistaken for other kinds.
 	StoryMessage json.RawMessage `json:"storyMessage,omitempty"`
@@ -32,45 +32,45 @@ type Envelope struct {
 // the dataMessage inside editMessage and (unwrapped) inside
 // syncMessage.sentMessage.
 type DataMessage struct {
-	Timestamp         int64  `json:"timestamp"`
-	Message           string `json:"message"`
-	ExpiresInSeconds  int    `json:"expiresInSeconds"`
-	IsExpirationUpdate bool   `json:"isExpirationUpdate,omitempty"`
-	ViewOnce          bool   `json:"viewOnce,omitempty"`
-	Reaction          *Reaction `json:"reaction,omitempty"`
-	Quote             *Quote    `json:"quote,omitempty"`
-	Attachments       []Attachment `json:"attachments,omitempty"`
-	Mentions         []Mention    `json:"mentions,omitempty"`
-	TextStyles       []TextStyle  `json:"textStyles,omitempty"`
-	Previews         []Preview    `json:"previews,omitempty"`
-	Sticker          *Sticker     `json:"sticker,omitempty"`
-	RemoteDelete     *RemoteDelete `json:"remoteDelete,omitempty"`
-	GroupInfo        *GroupInfo   `json:"groupInfo,omitempty"`
-	Contacts         []SharedContact `json:"contacts,omitempty"`
-	Payment         *Payment        `json:"payment,omitempty"`
-	PollCreate      *PollCreate    `json:"pollCreate,omitempty"`
-	PollVote        *PollVote      `json:"pollVote,omitempty"`
-	PollTerminate   *PollTerminate `json:"pollTerminate,omitempty"`
-	PinMessage      *PinMessage    `json:"pinMessage,omitempty"`
-	UnpinMessage    *UnpinMessage  `json:"unpinMessage,omitempty"`
-	AdminDelete     *AdminDelete   `json:"adminDelete,omitempty"`
+	Timestamp          int64           `json:"timestamp"`
+	Message            string          `json:"message"`
+	ExpiresInSeconds   int             `json:"expiresInSeconds"`
+	IsExpirationUpdate bool            `json:"isExpirationUpdate,omitempty"`
+	ViewOnce           bool            `json:"viewOnce,omitempty"`
+	Reaction           *Reaction       `json:"reaction,omitempty"`
+	Quote              *Quote          `json:"quote,omitempty"`
+	Attachments        []Attachment    `json:"attachments,omitempty"`
+	Mentions           []Mention       `json:"mentions,omitempty"`
+	TextStyles         []TextStyle     `json:"textStyles,omitempty"`
+	Previews           []Preview       `json:"previews,omitempty"`
+	Sticker            *Sticker        `json:"sticker,omitempty"`
+	RemoteDelete       *RemoteDelete   `json:"remoteDelete,omitempty"`
+	GroupInfo          *GroupInfo      `json:"groupInfo,omitempty"`
+	Contacts           []SharedContact `json:"contacts,omitempty"`
+	Payment            *Payment        `json:"payment,omitempty"`
+	PollCreate         *PollCreate     `json:"pollCreate,omitempty"`
+	PollVote           *PollVote       `json:"pollVote,omitempty"`
+	PollTerminate      *PollTerminate  `json:"pollTerminate,omitempty"`
+	PinMessage         *PinMessage     `json:"pinMessage,omitempty"`
+	UnpinMessage       *UnpinMessage   `json:"unpinMessage,omitempty"`
+	AdminDelete        *AdminDelete    `json:"adminDelete,omitempty"`
 }
 
 // EditMessage edits the message identified by TargetSentTimestamp
 // (authored by the envelope's source) to DataMessage.
 type EditMessage struct {
-	TargetSentTimestamp int64       `json:"targetSentTimestamp"`
+	TargetSentTimestamp int64        `json:"targetSentTimestamp"`
 	DataMessage         *DataMessage `json:"dataMessage"`
 }
 
 // SyncMessage carries messages sent from another device, reads
 // done on another device, and contact/group sync notifications.
 type SyncMessage struct {
-	SentMessage     *SentMessage    `json:"sentMessage,omitempty"`
-	ReadMessages    []SyncRead      `json:"readMessages,omitempty"`
-	Type           string          `json:"type,omitempty"`
-	BlockedNumbers  []string       `json:"blockedNumbers,omitempty"`
-	BlockedGroupIDs []string       `json:"blockedGroupIds,omitempty"`
+	SentMessage     *SentMessage `json:"sentMessage,omitempty"`
+	ReadMessages    []SyncRead   `json:"readMessages,omitempty"`
+	Type            string       `json:"type,omitempty"`
+	BlockedNumbers  []string     `json:"blockedNumbers,omitempty"`
+	BlockedGroupIDs []string     `json:"blockedGroupIds,omitempty"`
 }
 
 // SentMessage is a message sent from another device. signal-cli
@@ -79,9 +79,9 @@ type SyncMessage struct {
 // destination fields, and an edit arrives as a nested editMessage.
 type SentMessage struct {
 	DataMessage
-	Destination       string `json:"destination,omitempty"`
-	DestinationNumber string `json:"destinationNumber,omitempty"`
-	DestinationUUID   string `json:"destinationUuid,omitempty"`
+	Destination       string       `json:"destination,omitempty"`
+	DestinationNumber string       `json:"destinationNumber,omitempty"`
+	DestinationUUID   string       `json:"destinationUuid,omitempty"`
 	EditMessage       *EditMessage `json:"editMessage,omitempty"`
 }
 
@@ -106,20 +106,20 @@ type Receipt struct {
 
 // Typing reports a peer starting or stopping typing.
 type Typing struct {
-	Action   string `json:"action"`
-	Timestamp int64 `json:"timestamp"`
-	GroupID  string `json:"groupId,omitempty"`
+	Action    string `json:"action"`
+	Timestamp int64  `json:"timestamp"`
+	GroupID   string `json:"groupId,omitempty"`
 }
 
 // Reaction is a reaction to a message identified by
 // TargetAuthorUUID + TargetSentTimestamp.
 type Reaction struct {
-	Emoji             string `json:"emoji"`
-	TargetAuthor      string `json:"targetAuthor,omitempty"`
-	TargetAuthorNumber string `json:"targetAuthorNumber,omitempty"`
-	TargetAuthorUUID  string `json:"targetAuthorUuid,omitempty"`
-	TargetSentTimestamp int64 `json:"targetSentTimestamp"`
-	IsRemove          bool   `json:"isRemove,omitempty"`
+	Emoji               string `json:"emoji"`
+	TargetAuthor        string `json:"targetAuthor,omitempty"`
+	TargetAuthorNumber  string `json:"targetAuthorNumber,omitempty"`
+	TargetAuthorUUID    string `json:"targetAuthorUuid,omitempty"`
+	TargetSentTimestamp int64  `json:"targetSentTimestamp"`
+	IsRemove            bool   `json:"isRemove,omitempty"`
 }
 
 // Quote points at a message identified by AuthorUUID + ID.
@@ -145,7 +145,7 @@ type Attachment struct {
 	IsVoiceNote     bool   `json:"isVoiceNote,omitempty"`
 	// LocalPath is our local copy of an uploaded attachment
 	// (roadmap 4.5/4.9), not a daemon field.
-	LocalPath      string `json:"local_path,omitempty"`
+	LocalPath string `json:"local_path,omitempty"`
 }
 
 // GroupInfo describes a group message. Type is "DELIVER" or
@@ -159,11 +159,11 @@ type GroupInfo struct {
 
 // Mention is a mention placeholder at UTF-16 offsets Start..Start+Length.
 type Mention struct {
-	Name    string `json:"name,omitempty"`
-	Number  string `json:"number,omitempty"`
-	UUID    string `json:"uuid,omitempty"`
-	Start   int    `json:"start"`
-	Length  int    `json:"length"`
+	Name   string `json:"name,omitempty"`
+	Number string `json:"number,omitempty"`
+	UUID   string `json:"uuid,omitempty"`
+	Start  int    `json:"start"`
+	Length int    `json:"length"`
 }
 
 // TextStyle is a formatting range at UTF-16 offsets Start..Start+Length.
@@ -175,9 +175,9 @@ type TextStyle struct {
 
 // Preview is a link preview attached to a message.
 type Preview struct {
-	URL         string     `json:"url"`
-	Title       string     `json:"title,omitempty"`
-	Description string     `json:"description,omitempty"`
+	URL         string      `json:"url"`
+	Title       string      `json:"title,omitempty"`
+	Description string      `json:"description,omitempty"`
 	Image       *Attachment `json:"image,omitempty"`
 }
 
@@ -209,12 +209,12 @@ type PollCreate struct {
 // PollVote is a vote on a poll message; it is an action on the
 // poll, not a new message.
 type PollVote struct {
-	Author             string `json:"author,omitempty"`
-	AuthorNumber      string `json:"authorNumber,omitempty"`
-	AuthorUUID        string `json:"authorUuid,omitempty"`
+	Author              string `json:"author,omitempty"`
+	AuthorNumber        string `json:"authorNumber,omitempty"`
+	AuthorUUID          string `json:"authorUuid,omitempty"`
 	TargetSentTimestamp int64  `json:"targetSentTimestamp"`
-	OptionIndexes     []int  `json:"optionIndexes,omitempty"`
-	VoteCount         int    `json:"voteCount,omitempty"`
+	OptionIndexes       []int  `json:"optionIndexes,omitempty"`
+	VoteCount           int    `json:"voteCount,omitempty"`
 }
 
 // PollTerminate ends a poll message.
@@ -237,18 +237,18 @@ type UnpinMessage struct {
 
 // AdminDelete deletes another member's message (group admin).
 type AdminDelete struct {
-	TargetAuthor       string `json:"targetAuthor,omitempty"`
-	TargetAuthorNumber string `json:"targetAuthorNumber,omitempty"`
-	TargetAuthorUUID   string `json:"targetAuthorUuid,omitempty"`
-	TargetTimestamp    int64  `json:"targetTimestamp,omitempty"`
+	TargetAuthor        string `json:"targetAuthor,omitempty"`
+	TargetAuthorNumber  string `json:"targetAuthorNumber,omitempty"`
+	TargetAuthorUUID    string `json:"targetAuthorUuid,omitempty"`
+	TargetTimestamp     int64  `json:"targetTimestamp,omitempty"`
 	TargetSentTimestamp int64  `json:"targetSentTimestamp,omitempty"`
 }
 
 // SharedContact is a contact shared in a message; only the
 // fields needed to recognise it are decoded.
 type SharedContact struct {
-	Name         *struct {
-		GivenName string `json:"givenName,omitempty"`
+	Name *struct {
+		GivenName  string `json:"givenName,omitempty"`
 		FamilyName string `json:"familyName,omitempty"`
 	} `json:"name,omitempty"`
 	Organization string `json:"organization,omitempty"`

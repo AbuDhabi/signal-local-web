@@ -31,14 +31,14 @@ type Server struct {
 	mu   sync.Mutex
 	subs map[chan broadcastEvent]struct{}
 
-	contactsMu  sync.Mutex
-	contacts    map[string]signal.Contact // by UUID
-	contactsByNo map[string]signal.Contact // by phone number
-	groups      map[string]signal.Group   // by group id (no "group:" prefix)
-	syncRequested bool // sendSyncRequest sent once when contacts came back empty
+	contactsMu    sync.Mutex
+	contacts      map[string]signal.Contact // by UUID
+	contactsByNo  map[string]signal.Contact // by phone number
+	groups        map[string]signal.Group   // by group id (no "group:" prefix)
+	syncRequested bool                      // sendSyncRequest sent once when contacts came back empty
 
-	sendMu              sync.Mutex
-	lastSendTimestamp    int64 // highest send timestamp ever returned
+	sendMu                sync.Mutex
+	lastSendTimestamp     int64 // highest send timestamp ever returned
 	lastReturnedTimestamp int64 // last send timestamp returned
 
 	runCtx     context.Context // set by Run; used to start daemon/events after setup
@@ -61,7 +61,7 @@ func New(cfg *config.Config, client signal.Client, st *store.Store) *Server {
 	return &Server{
 		cfg: cfg, client: client, store: st, subs: map[chan broadcastEvent]struct{}{},
 		contacts: map[string]signal.Contact{}, contactsByNo: map[string]signal.Contact{},
-		groups: map[string]signal.Group{},
+		groups:  map[string]signal.Group{},
 		avatars: map[string][]byte{}, avatarMiss: map[string]bool{},
 	}
 }
@@ -349,7 +349,7 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		// blob: is allowed for attachment previews (roadmap 4.5).
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -833,7 +833,7 @@ func (s *Server) handleAttachment(w http.ResponseWriter, r *http.Request) {
 		name = "download"
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Disposition", `attachment; filename="` + sanitizeFilename(name) + `"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeFilename(name)+`"`)
 	w.Header().Set("Content-Length", fmt.Sprint(len(data)))
 	w.Write(data)
 }
@@ -1133,10 +1133,10 @@ func (s *Server) handleGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Action   string   `json:"action"` // create | rename | add | leave
-		GroupID  string   `json:"group_id,omitempty"`
-		Name     string   `json:"name,omitempty"`
-		Members  []string `json:"members,omitempty"`
+		Action  string   `json:"action"` // create | rename | add | leave
+		GroupID string   `json:"group_id,omitempty"`
+		Name    string   `json:"name,omitempty"`
+		Members []string `json:"members,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
@@ -1341,9 +1341,9 @@ func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ChatID      string   `json:"chat_id"`
-		Text        string   `json:"text,omitempty"`
-		Attachments []string `json:"attachments,omitempty"` // uploaded filenames
+		ChatID      string        `json:"chat_id"`
+		Text        string        `json:"text,omitempty"`
+		Attachments []string      `json:"attachments,omitempty"` // uploaded filenames
 		Quote       *signal.Quote `json:"quote,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
