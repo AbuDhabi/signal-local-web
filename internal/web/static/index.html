@@ -15,6 +15,7 @@
       <div id="status" class="status" aria-live="polite">Loading…</div>
       <button id="refresh" type="button">Refresh</button>
       <button id="notifications-btn" type="button" aria-pressed="false">Enable notifications</button>
+      <button id="settings-btn" type="button">Settings</button>
     </header>
     <input id="chat-filter" type="search" placeholder="Filter chats…" aria-label="Filter chats">
     <input id="global-search" type="search" placeholder="Search messages…" aria-label="Search messages">
@@ -64,6 +65,21 @@
     <p id="send-result" class="result" aria-live="polite"></p>
   </section>
 </div>
+
+<section id="settings-panel" class="hidden" aria-label="Settings">
+  <button id="settings-close" type="button" aria-label="Close settings">×</button>
+  <h2>Settings</h2>
+  <h3>Linked devices</h3>
+  <ul id="devices-list"></ul>
+  <label>Theme
+    <select id="theme-select" aria-label="Theme">
+      <option value="auto">Auto (system)</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  </label>
+  <label><input id="notifications-toggle" type="checkbox"> Browser notifications</label>
+</section>
 
 <section id="setup" class="panel hidden" aria-label="Account setup">
   <h2>Account setup</h2>
