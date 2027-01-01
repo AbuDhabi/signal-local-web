@@ -12,49 +12,52 @@
 
 ## Data flow
 
-1. **Daemon:** `main` starts `signal-cli -a <account> daemon --http
-   127.0.0.1:7584 --no-receive-stdout` and waits for `/api/v1/check`.
-   The daemon receives messages on start by default.
-2. **Send:** UI `POST /api/send` `{chat_id, text}` → the server
-   chooses a timestamp (now − 5 ms, never reused), stores the
-   message as `sending`, then calls JSON-RPC `send` addressed by
-   chat id (`recipient`, `groupId`, or `noteToSelf`), and marks it
-   `sent` or `failed` (kept either way).
-3. **Receive:** a consumer goroutine reads `GET /api/v1/events` (SSE),
-   decodes typed envelopes, and passes each through the single
-   `Store.ApplyEnvelope` function (direct/group/sync-sent messages,
-   edits, reactions, deletes, receipts, sync reads). It broadcasts
-   a refresh hint to UI SSE subscribers. Reconnects use
-   `Last-Event-ID` so the daemon replays missed events; replays
-   are harmless. Chats are UUIDs or `group:<base64 id>` (own UUID =
-   Note to Self); messages are `author:timestamp`.
-4. **Link / register / verify:** CLI subprocesses only
-   (`link` — no `-a`; `-a <number> register`, `-a <account> verify
-   <code>`), because single-account daemons do not offer these via
-   JSON-RPC. `link` is for existing accounts (scan the printed
-   `sgnl://linkdevice` URI with the phone); register/verify are for
-   new numbers only.
-5. **Read:** `GET /api/conversations` (enriched with contact/group
-   names and chat type) and `GET /api/messages?chat_id=…` are
-   served from the local store. Contacts and groups are loaded
-   from `listContacts`/`listGroups` when the daemon comes up and
-   reloaded on sync events.
-6. **Messaging features:** opening a chat marks it read (`POST
-   /api/read`, one `sendReceipt` per author); delivery status only
-   moves forward; typing indicators flow through UI SSE without
-   being stored; attachments are uploaded to `data_dir/attachments`
-   and sent as data URIs, and received ones are fetched with
-   `getAttachment` (inline only for safe raster image/audio/video
-   types); replies, reactions, edits and deletes go through
-   `send`/`sendReaction`/`remoteDelete`; disappearing messages
-   are purged from send/read time; formatting (styles/mentions)
-   is applied in the browser as DOM nodes.
-7. **Managing chats:** avatars via `getAvatar` (cached, initials
-   fallback); details panel from the contacts/groups cache; local
-   pin/mute/archive flags; block/unblock; group create/rename/
-   add/leave via `updateGroup`/`quitGroup`; text search; a settings
-   screen (devices read-only, theme, notifications); keyboard
-   shortcuts (Escape, Ctrl/Cmd+K, arrow keys).
+1. **Daemon:** the server starts `signal-cli -a <account> daemon --http
+   127.0.0.1:7584 --no-receive-stdout --ignore-stories`, waits for
+   `/api/v1/check`, and starts it again when it ends. Without an account
+   there is nothing to start. Only one such loop runs, and it pauses
+   while a device is being linked.
+2. **Send:** `POST /api/send` chooses a timestamp (in the past, always
+   higher than the last one), stores the message as `sending`, calls
+   `send`, and marks it `sent` or `failed`. The call belongs to the
+   server, not to the browser's request, so closing the tab does not
+   interrupt it. Retry sends the same message with the same timestamp, so
+   that other Signal apps can recognise a repeat.
+3. **Receive:** one goroutine reads `GET /api/v1/events` (SSE) and passes
+   each envelope to `Store.ApplyEvent`, the only place that turns
+   envelopes into messages, edits, reactions, deletions, receipts and
+   read marks. The last event id is saved together with the result, so
+   after a restart the daemon replays what was missed and nothing else.
+   A replayed event changes nothing.
+4. **Identity:** chats are UUIDs or `group:<base64 id>` (the own UUID is
+   Note to Self); messages are `author:timestamp`. The own UUID comes from
+   `getUserStatus` or from any sync message and is saved per account.
+   Messages stored under the phone number before that move over to it.
+5. **Names:** contacts and groups are loaded when the daemon comes up, and
+   again after sync events, group changes, timer changes and messages from
+   someone unknown. A failed load keeps the old lists. The page is told
+   only when something really changed.
+6. **Link / register / verify:** CLI subprocesses, because a daemon for one
+   account does not offer these. On success the account is saved to the
+   settings and the daemon starts.
+7. **Page:** it loads data over the API and listens to `/api/events`, which
+   says what changed but never contains message text. Every new connection
+   reloads everything on screen.
+
+## Rules for stored messages
+
+- A single message or chat is changed only through `Store.Modify` and
+  `Store.ModifyChat`, which run a function under the lock. Nothing is read,
+  held during a call to signal-cli and then written back.
+- Status moves from `sending` to `failed` or `sent`, then only forward to
+  `delivered` and `read`. A receipt for a `failed` message makes it
+  delivered. A message still `sending` when the app starts is `failed`.
+- The countdown of a disappearing message starts once: when an own message
+  is sent, or when a received one is read, here or on the phone.
+- A deleted or expired message loses its content and our copies of its
+  files. Uploads that no message uses are removed at start after a day.
+- If `messages.json` cannot be read, the app stops instead of starting
+  empty and overwriting it.
 
 ## Design decisions
 
@@ -70,11 +73,19 @@
   whose `RemoteAddr` or `Host` header is non-loopback (DNS-rebinding
   defence). The daemon itself is also bound to loopback only.
 - **No message content over our SSE.** The UI-facing event stream is
-  only a refresh hint naming the changed chat; bodies are fetched
-  over the API, and the UI refreshes only that chat (full refresh
-  on reconnect).
-- **Frontend is ES modules** (`static/js/`): api, state, chatlist,
-  messages, composer, setup, newchat, details, chatflags, search,
-  settings, app — no build step. The UI is a full-height two-pane
-  layout (320 px chat list, message view with composer), with
-  CSS-variable light/dark themes.
+  only a hint naming what changed; bodies are fetched over the API.
+- **Frontend is ES modules** (`static/js/`), no build step:
+
+  | Module | Responsibility |
+  |---|---|
+  | `app` | Starts everything; opening chats, events, notifications, keys. |
+  | `state`, `api`, `dom`, `text` | Shared state; requests; building and updating elements, menus, dialogs; links, formatting and times (tested with node). |
+  | `chatlist` | Chat list and search. |
+  | `messages` | The open chat's messages. |
+  | `composer` | Writing, replying, editing, files; kept per chat. |
+  | `details` | Chat header, its menu and the details panel. |
+  | `newchat`, `settings`, `setup` | New chats and groups; settings; linking and the connection banner. |
+  | `theme` | Sets light or dark before the page is drawn. |
+
+  Lists are updated by key (`reconcile` in `dom.js`), so that a change
+  does not move the scroll position or the keyboard focus.

@@ -45,10 +45,11 @@ This server therefore:
 
 1. Starts the daemon subprocess
    (`flatpak run org.asamk.SignalCli -a <account> daemon
-   --http 127.0.0.1:7584 --no-receive-stdout`) and waits for
-   `/api/v1/check`.
-2. Sends via JSON-RPC `send` (`params: {recipient:[...], message}`) and
-   lists devices via `listDevices`.
+   --http 127.0.0.1:7584 --no-receive-stdout --ignore-stories`) and waits
+   for `/api/v1/check`.
+2. Sends via JSON-RPC `send`, addressed by `recipient: [<uuid>]`,
+   `groupId: <base64 id>` or `noteToSelf: true`; the other calls are listed
+   below.
 3. Receives via the daemon's `/api/v1/events` SSE feed — no polling,
    no `receive` subprocesses. Event data is
    `{"account":…, "envelope":{sourceNumber, sourceUuid, timestamp,
@@ -58,11 +59,42 @@ This server therefore:
    decoded into typed structs and applied by one function.
 4. Links / registers / verifies via the CLI subprocess only
    (single-account daemons do not offer these via JSON-RPC):
-   `signal-cli link [-n <name>]` (no `-a`), `signal-cli -a <number> register`
-   and `signal-cli -a <account> verify <code>`.
+   `signal-cli link [-n <name>]` (no `-a`), `signal-cli -a <number> register
+   [--captcha <token>]` and `signal-cli -a <account> verify <code>`.
 
 Set `"start_daemon": false` in `~/.signal/settings.json` to run the
 daemon yourself instead: `signal-cli -a <account> daemon --http 127.0.0.1:7584`.
+
+## What the 0.14.11 daemon expects and answers
+
+Checked against the v0.14.11 source. `cmd/fakedaemon` behaves the same way.
+If the real daemon turns out to differ, trust the daemon, correct this list
+and make the fake daemon follow.
+
+- `getUserStatus` returns a list with one entry per number asked about. The
+  `uuid` is `null` for someone who is not on Signal. Each call asks Signal's
+  servers and is rate limited.
+- `send` accepts a `timestamp` only if it is in the past. An edit takes
+  `editTimestamp` (of the version being replaced) and must not have a
+  `timestamp`; the new one is in the result, and the next edit points at it.
+- `send` applies the chat's disappearing-message timer by itself. The value
+  is `messageExpirationTime` in `listContacts` and `listGroups`.
+- `sendReaction` needs the `emoji` also when removing a reaction.
+- Attachments are sent as `data:<type>;filename=<name>;base64,<data>`. The
+  name must be query-escaped: an unescaped comma would end the header.
+- `getAvatar` has separate pictures for `contact`, `profile` and `groupId`.
+  Most people have only a `profile` one. "Could not find avatar" means there
+  is none; any other error may pass.
+- Style names in `textStyles` are in capitals. Offsets of styles and mentions
+  count UTF-16 units, as JavaScript does.
+- `readMessages` in a sync message names the author of each message, not the
+  chat it is in.
+- One call arrives as several `callMessage` events; only `offerMessage`
+  starts a new one.
+- Event ids are `<start time>-<number>`. With an id from an earlier run, the
+  daemon replays everything it still has.
+- The QR code of `link` is drawn white on black with half blocks: `▄` is a
+  black upper half, `▀` a black lower half.
 
 ## First-time setup
 
@@ -71,7 +103,7 @@ daemon yourself instead: `signal-cli -a <account> daemon --http 127.0.0.1:7584`.
 have; SMS `register` is for a brand-new number and must not be used
 for a number that is already registered. Link prints a
 `sgnl://linkdevice?uuid=…` URI (and a QR code in a terminal) and waits
-up to 120s for the phone to scan it:
+for the phone to scan it. The server gives up after three minutes:
 
 ```sh
 # Via the UI (POST /api/link, then poll /api/link/status), or manually:

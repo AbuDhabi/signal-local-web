@@ -23,7 +23,7 @@ The Go server:
 - Binds **only** `127.0.0.1` (config refuses `0.0.0.0` and any other
   non-loopback address) and rejects non-loopback requests / Host headers.
 - Consumes the daemon's `/api/v1/events` SSE feed and stores messages
-  in `data/messages.json` (deduplicated by ID); sends via JSON-RPC.
+  in `data/messages.json` (each only once); sends via JSON-RPC.
   `link` / `register` / `verify` use the signal-cli CLI subprocess.
 - Serves an embedded single-page UI (no build step, no CDN, no external
   assets) plus a small JSON API.
@@ -55,17 +55,18 @@ Setup (first run):
 
 - **Existing account (phone / Signal Desktop): use Link.** Start the
   server with `"account"` unset, open the page, and use the Link form:
-  the server runs `signal-cli link`, shows a `sgnl://linkdevice` URI,
-  and waits for you to scan it with the Signal app on your phone.
+  the server runs `signal-cli link`, shows a QR code, and waits for you
+  to scan it with the Signal app on your phone.
   Do **not** SMS-register a number that is already registered.
-- **New number only:** use the Register form, then enter the SMS
-  verification PIN. The server calls `signal-cli -a <number> register`
+- **New number only:** open "I have a new number", register it, then enter
+  the code from the text message. The server calls `signal-cli -a <number> register`
   and `signal-cli -a <account> verify <pin>`.
 
 When linking (or verifying) succeeds, the server saves `"account"`
 to `~/.signal/settings.json` itself and starts the daemon and event
 feed — no restart needed. Register accepts an optional captcha token
-if Signal demands one.
+if Signal demands one. If the phone has removed this device, use
+"Link again" in the settings; the messages stored here stay.
 
 See [docs/signal-cli.md](docs/signal-cli.md) for the exact commands the
 server invokes and troubleshooting.
@@ -86,51 +87,61 @@ missing from an existing file fall back to the defaults. See
 | `cli_http_addr` | `127.0.0.1:7584` | signal-cli daemon `--http` address (must be loopback). |
 | `start_daemon` | `true` | Auto-start the daemon; set `false` to run it yourself. |
 | `cli_timeout` | `30s` | RPC / CLI timeout (Go duration). |
-| `data_dir` | `./data` | Where `messages.json` is written. |
-| `web_token` | _(empty)_ | If set, API calls need `Authorization: Bearer <token>`. The UI does not send it automatically — use it only for scripted API access. |
+| `data_dir` | `./data` | Where `messages.json` and sent files (`attachments/`) are kept. |
+| `web_token` | _(empty)_ | If set, API calls need `Authorization: Bearer <token>`. The page cannot send it and does not work while it is set — use it only for scripted API access. |
 
 ## API
+
+Bodies are JSON and unknown fields are refused. Errors are
+`{"error": "…"}` with a 4xx or 5xx status.
 
 | Route | Method | Purpose |
 |---|---|---|
 | `/api/health` | GET | `{status:"ok"}` |
-| `/api/status` | GET | Account, signal-cli availability, poll interval. |
-| `/api/link` | POST | `{name}` — start `signal-cli link` for an existing account; returns the `sgnl://linkdevice` URI. |
-| `/api/link/status` | GET | Link progress (`linking` / `linked` / `failed`). |
-| `/api/register` | POST | `{number}` — register a new number with signal-cli. |
-| `/api/verify` | POST | `{pin}` — verify the configured account. |
-| `/api/devices` | GET | `signal-cli list-devices`. |
-| `/api/conversations` | GET | Chat list with display names, chat type and last message. |
-| `/api/messages?chat_id=<chat id>` | GET | Thread for one chat (UUID, `group:<base64 id>`, or own UUID for Note to Self). |
-| `/api/send` | POST | `{chat_id, text?, attachments?, quote?}` — send via signal-cli with a chosen timestamp; stored as `sending`, then `sent` or `failed`. Attachments are uploaded filenames (see `/api/upload`). |
-| `/api/upload` | POST | multipart `file` (≤ 100 MB) — stores the file under `data_dir/attachments` and returns its filename for `/api/send`. |
+| `/api/status` | GET | Account, own UUID, signal-cli command and address, daemon state and details, data file. |
+| `/api/link` | POST | `{name}` — start `signal-cli link` for an existing account; returns `{uri, qr}` (the QR code as SVG). |
+| `/api/link/status` | GET | Link progress: `state` is `linking`, `linked` or `failed`. |
+| `/api/link/cancel` | POST | End a link attempt. The daemon is stopped while one runs. |
+| `/api/register` | POST | `{number, captcha?}` — register a new number. |
+| `/api/verify` | POST | `{pin}` — verify the number just registered. |
+| `/api/devices` | GET | The account's linked devices. |
+| `/api/conversations` | GET | Chat list with names, flags, unread count and a ready-made preview; pinned first, archived last. |
+| `/api/messages` | GET | `?chat_id=` (UUID, or `group:<base64 id>`; the own UUID is Note to Self) with `&limit=` (newest), `&before=` (older page) or `&from=` (everything from a timestamp on). |
+| `/api/chat-details` | GET | `?chat_id=` — name, number, about text, members, flags, timer, draft. |
+| `/api/chat-state` | POST | `?chat_id=` `{draft?, muted?, pinned?, archived?}` — change what is kept only here; returns the details. |
+| `/api/contacts`, `/api/groups` | GET | Everyone and every group that signal-cli knows. |
+| `/api/user-status` | GET | `?number=` — whether a phone number uses Signal, and its UUID. |
+| `/api/send` | POST | `{chat_id, text?, attachments?, quote_id?}` — stored as `sending`, then `sent` or `failed`. Attachments are names from `/api/upload`. When signal-cli refuses, the answer is 502 with `stored: true`. |
+| `/api/retry` | POST | `{message_id}` — send a failed message again, complete and with the same timestamp. |
+| `/api/upload` | POST | multipart `file` (at most 100 MB) — returns its `filename` for `/api/send`. |
+| `/api/edit` | POST | `{message_id, text}` — edit an own message (24 hours). |
+| `/api/delete` | POST | `{message_id, scope}` — `everyone` (own messages, 24 hours) or `me` (any message, only here). |
+| `/api/react` | POST | `{message_id, emoji}` — react; an empty emoji removes the reaction. |
 | `/api/read` | POST | `{chat_id}` — mark read; sends one read receipt per author. |
 | `/api/typing` | POST | `{chat_id, stop}` — typing indicator. |
-| `/api/attachment` | GET | `?message_id=&index=` — fetch an attachment via `getAttachment`; only common raster image/audio/video types are served inline, everything else is a download. |
-| `/api/retry` | POST | `{chat_id, timestamp}` — resend a failed outgoing message with a fresh timestamp. |
-| `/api/react` | POST | `{chat_id, author, timestamp, emoji, remove}` — send or remove a reaction. |
-| `/api/edit` | POST | `{chat_id, timestamp, text}` — edit one of our messages (24 h limit). |
-| `/api/delete` | POST | `{chat_id, timestamp, scope: "everyone"|"me"}` — delete for everyone (24 h limit) or locally only. |
-| `/api/events` | GET | SSE "refresh" hint (and typing hints) when new messages arrive. |
-| `/api/avatar` | GET | `?chat_id=` — avatar via `getAvatar` (cached; 404 when none). |
-| `/api/chat-details` | GET | `?chat_id=` — contact/group details for the details panel. |
-| `/api/block` | POST | `{chat_id, blocked}` — block/unblock a chat. |
-| `/api/group` | POST | `{action: "create"|"rename"|"add"|"leave", group_id?, name?, members?}` — group management (test groups only). |
-| `/api/search` | GET | `?q=` — search message text across all chats. |
+| `/api/block` | POST | `{chat_id, blocked}` — returns the details. |
+| `/api/group` | POST | `{action, chat_id?, name?, members?}` — `create`, `rename`, `add` or `leave`; returns the details. |
+| `/api/search` | GET | `?q=` — messages in all chats that contain the text. |
+| `/api/attachment` | GET | `?message_id=&index=` — common image, audio and video types are shown inline, everything else is a download. |
+| `/api/avatar` | GET | `?chat_id=` — profile or group picture; 404 when there is none. |
+| `/api/events` | GET | SSE for the page: `{kind, chat_id, …}` with kind `chat`, `names`, `status` or `typing`. No message text. |
 
 ## Development
 
 ```sh
-make check   # vet + tests + build (server and fake daemon)
+make check   # gofmt, vet, tests, build (server and fake daemon)
+go test -race ./...   # needs cgo
 make run     # go run ./cmd/server
 ```
 
 ### Fake daemon (no real account)
 
 `cmd/fakedaemon` mimics the signal-cli HTTP daemon — `/api/v1/check`,
-`/api/v1/rpc` (canned contacts, groups and devices; every call is logged),
+`/api/v1/rpc` (answers shaped like signal-cli 0.14.11, with made-up
+contacts, groups and devices; every call is logged),
 `/api/v1/events` (SSE with `Last-Event-ID` replay) — plus `POST /inject`,
-which pushes any envelope to connected clients. Run it against a throwaway
+which pushes any envelope to connected clients, and `POST /fault`, which
+makes calls slow or fail. Run it against a throwaway
 home folder, on different ports, with `"start_daemon": false`:
 
 ```sh
@@ -163,6 +174,14 @@ curl -X POST http://127.0.0.1:7590/inject -H 'Content-Type: application/json' \
 It should appear in the browser with no real account involved. Sending
 from the UI calls the fake daemon's `send` and is logged there.
 
+To see what the app does when signal-cli is slow or refuses, set a fault for
+a method. `delay` and `error` are both optional; `{}` clears all faults:
+
+```sh
+curl -X POST http://127.0.0.1:7590/fault -d '{"method":"send","delay":"1s","error":"no network"}'
+curl -X POST http://127.0.0.1:7590/fault -d '{}'
+```
+
 Layout:
 
 ```
@@ -170,10 +189,9 @@ cmd/server/main.go        entry point
 internal/config/         ~/.signal/settings.json loading + loopback validation
 internal/signal/        signal-cli daemon (JSON-RPC/SSE) + CLI register/verify
 internal/store/         in-memory + JSON-file message store
-internal/web/           HTTP API, SSE, embedded UI (static/index.html,
-                        styles.css, and js/*.js ES modules: api, state,
-                        chatlist, messages, composer, setup, newchat,
-                        details, chatflags, search, settings, app)
+internal/web/           HTTP API and SSE: server.go (setup, routes, events),
+                        directory.go (names, groups), messages.go, files.go
+internal/web/static/    the page: index.html, styles.css, js/*.js
 docs/                   architecture, signal-cli setup, security
 ```
 
