@@ -39,6 +39,8 @@ type Client interface {
 	RemoteDelete(ctx context.Context, chatID string, targetTimestamp int64) error
 	// GetAvatar fetches a chat's avatar bytes.
 	GetAvatar(ctx context.Context, chatID string) ([]byte, error)
+	// Block sets or clears a block on a chat.
+	Block(ctx context.Context, chatID string, blocked bool) error
 	Devices(ctx context.Context) ([]Device, error)
 	Register(ctx context.Context, number, captcha string) error
 	Verify(ctx context.Context, pin string) error
@@ -172,6 +174,9 @@ func (c *ClientImpl) RemoteDelete(ctx context.Context, chatID string, targetTime
 }
 func (c *ClientImpl) GetAvatar(ctx context.Context, chatID string) ([]byte, error) {
 	return c.rpc.GetAvatar(ctx, chatID)
+}
+func (c *ClientImpl) Block(ctx context.Context, chatID string, blocked bool) error {
+	return c.rpc.Block(ctx, chatID, blocked)
 }
 func (c *ClientImpl) Devices(ctx context.Context) ([]Device, error) {
 	return c.rpc.Devices(ctx)

@@ -59,6 +59,10 @@ func (f *fakeClient) Groups(_ context.Context) ([]signal.Group, error) {
 	return []signal.Group{{ID: "g1", Name: "Fake Group"}}, nil
 }
 func (f *fakeClient) SendSyncRequest(_ context.Context) error { return nil }
+func (f *fakeClient) Block(_ context.Context, chatID string, blocked bool) error {
+	f.sent = append(f.sent, signal.Message{ChatID: chatID, Text: "block:" + fmt.Sprint(blocked)})
+	return nil
+}
 func (f *fakeClient) GetAvatar(_ context.Context, chatID string) ([]byte, error) {
 	if chatID == "22222222-2222-2222-2222-222222222222" {
 		return []byte{0x89, 'P', 'N', 'G', 0, 0, 0, 0}, nil

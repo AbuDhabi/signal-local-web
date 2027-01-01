@@ -92,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/delete", s.handleDelete)
 	mux.HandleFunc("/api/avatar", s.handleAvatar)
 	mux.HandleFunc("/api/chat-details", s.handleChatDetails)
+	mux.HandleFunc("/api/block", s.handleBlock)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -1094,6 +1095,32 @@ func (s *Server) handleChatDetails(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// handleBlock blocks or unblocks a chat (roadmap 5.4).
+func (s *Server) handleBlock(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	var req struct {
+		ChatID  string `json:"chat_id"`
+		Blocked bool   `json:"blocked"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	if req.ChatID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "chat_id is required"})
+		return
+	}
+	if err := s.client.Block(r.Context(), req.ChatID, req.Blocked); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	s.loadContactsGroups(r.Context())
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func parseInt(raw string) (int64, error) {

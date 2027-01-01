@@ -39,4 +39,21 @@ export function bindChatFlags() {
   if (pin) pin.addEventListener("click", () => toggleFlag("pinned", pin));
   if (mute) mute.addEventListener("click", () => toggleFlag("muted", mute));
   if (archive) archive.addEventListener("click", () => toggleFlag("archived", archive));
+  const block = el("block-btn");
+  if (block) {
+    block.addEventListener("click", async () => {
+      if (!state.selectedChat) return;
+      let blocked = false;
+      try {
+        const d = await (await api("/api/chat-details?chat_id=" + encodeURIComponent(state.selectedChat))).json();
+        blocked = Boolean(d.is_blocked);
+      } catch (e) { /* default to blocking */ }
+      const next = !blocked;
+      if (!window.confirm(next ? "Block this chat?" : "Unblock this chat?")) return;
+      try {
+        await api("/api/block", { method: "POST", body: JSON.stringify({ chat_id: state.selectedChat, blocked: next }) });
+        block.textContent = next ? "Unblock" : "Block";
+      } catch (e) { /* block failed */ }
+    });
+  }
 }

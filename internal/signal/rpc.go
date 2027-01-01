@@ -292,6 +292,25 @@ func (d *DaemonClient) GetAvatar(ctx context.Context, chatID string) ([]byte, er
 	return base64.StdEncoding.DecodeString(res.Data)
 }
 
+// Block sets or clears a block on a chat (roadmap 5.4).
+func (d *DaemonClient) Block(ctx context.Context, chatID string, blocked bool) error {
+	if chatID == "" {
+		return fmt.Errorf("chat id must not be empty")
+	}
+	method := "block"
+	if !blocked {
+		method = "unblock"
+	}
+	params := map[string]any{}
+	if IsGroupChat(chatID) {
+		params["groupId"] = strings.TrimPrefix(chatID, "group:")
+	} else {
+		params["recipient"] = []string{chatID}
+	}
+	_, err := d.call(ctx, method, params)
+	return err
+}
+
 // GetUserStatus looks up a phone number's UUID and registration
 // state via the daemon's `getUserStatus`.
 func (d *DaemonClient) GetUserStatus(ctx context.Context, number string) (UserStatus, error) {
