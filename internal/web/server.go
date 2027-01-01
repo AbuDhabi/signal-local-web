@@ -94,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/chat-details", s.handleChatDetails)
 	mux.HandleFunc("/api/block", s.handleBlock)
 	mux.HandleFunc("/api/group", s.handleGroup)
+	mux.HandleFunc("/api/search", s.handleSearch)
 	mux.HandleFunc("/api/send", s.handleSend)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	return s.middleware(mux)
@@ -1190,6 +1191,12 @@ func (s *Server) handleGroup(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown action"})
 	}
+}
+
+// handleSearch searches message text across all chats (roadmap 5.6).
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	writeJSON(w, http.StatusOK, s.store.Search(q))
 }
 
 func parseInt(raw string) (int64, error) {

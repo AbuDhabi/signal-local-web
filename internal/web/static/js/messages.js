@@ -405,11 +405,17 @@ export async function loadMessages(opts) {
   if (!state.selectedChat) return;
   const wasAtBottom = isAtBottom();
   await loadContactNames();
-  const url = "/api/messages?chat_id=" + encodeURIComponent(state.selectedChat) + "&limit=100";
+  let url = "/api/messages?chat_id=" + encodeURIComponent(state.selectedChat) + "&limit=100";
+  if (opts.target) url += "&before=" + (opts.target + 1);
   let msgs = [];
   try { msgs = await (await api(url)).json(); } catch (e) { return; }
   state.messages = msgs;
   renderMessages();
+  if (opts.target) {
+    const node = el("messages-scroll").querySelector('[data-message-id="' + CSS.escape(state.ownUUID + ":" + opts.target) + '"]')
+      || el("messages-scroll").querySelector('[data-message-id$=":' + opts.target + '"]');
+    if (node) el("messages-scroll").scrollTop = node.offsetTop - 60;
+  }
   if (opts.initial) {
     const cs = await fetchChatState(state.selectedChat);
     if (!scrollToFirstUnread(cs.last_read)) scrollToBottom();

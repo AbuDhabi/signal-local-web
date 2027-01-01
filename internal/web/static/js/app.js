@@ -16,6 +16,7 @@ import { bindSetup, loadStatus } from "./setup.js";
 import { bindNewChat } from "./newchat.js";
 import { bindDetails, closeDetails } from "./details.js";
 import { bindChatFlags, refreshFlagButtons } from "./chatflags.js";
+import { bindSearch } from "./search.js";
 
 export async function selectChat(chatID) {
   state.selectedChat = chatID;
@@ -106,6 +107,7 @@ el("back-btn").addEventListener("click", () => {
 bindNotifications();
 bindDetails();
 bindChatFlags();
+bindSearch(selectChat);
 bindChatList(selectChat);
 bindFilter(el("chat-filter"));
 bindMessagesScroll();

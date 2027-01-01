@@ -302,6 +302,35 @@ func (s *Store) PurgeExpired(now int64) int {
 	return removed
 }
 
+// SearchResult is one message matching a search query.
+type SearchResult struct {
+	ChatID    string `json:"chat_id"`
+	MessageID string `json:"message_id"`
+	Author    string `json:"author"`
+	Timestamp int64  `json:"timestamp"`
+	Text      string `json:"text"`
+}
+
+// Search finds messages whose text contains q (case-insensitive),
+// newest first.
+func (s *Store) Search(q string) []SearchResult {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q = strings.ToLower(strings.TrimSpace(q))
+	if q == "" {
+		return nil
+	}
+	var out []SearchResult
+	for _, m := range s.messages {
+		if m.Deleted || !strings.Contains(strings.ToLower(m.Text), q) {
+			continue
+		}
+		out = append(out, SearchResult{ChatID: m.ChatID, MessageID: m.ID, Author: m.Author, Timestamp: m.Timestamp, Text: m.Text})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Timestamp > out[j].Timestamp })
+	return out
+}
+
 // MessagesFor returns the messages in a chat, sorted by timestamp
 // ascending.
 func (s *Store) MessagesFor(chatID string) []signal.Message {

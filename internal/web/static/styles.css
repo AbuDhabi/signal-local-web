@@ -54,7 +54,9 @@ body {
 }
 #chat-pane .pane-header { padding: 1rem; display: flex; flex-direction: column; gap: 0.5rem; }
 #chat-pane h1 { font-size: 1.1rem; margin: 0; }
-#chat-filter, #new-chat-search { margin: 0 1rem; padding: 0.4rem; border: 1px solid var(--border); border-radius: 0.25rem; background: var(--surface); color: var(--text); }
+#chat-filter, #new-chat-search, #global-search { margin: 0 1rem; padding: 0.4rem; border: 1px solid var(--border); border-radius: 0.25rem; background: var(--surface); color: var(--text); }
+#search-results { list-style: none; margin: 0 1rem; padding: 0; }
+#search-results li { padding: 0.4rem; border-bottom: 1px solid var(--border); cursor: pointer; }
 #new-chat-btn { margin: 0.5rem 1rem; }
 #new-chat-panel { margin: 0 1rem; }
 #new-chat-list { list-style: none; margin: 0; padding: 0; }
